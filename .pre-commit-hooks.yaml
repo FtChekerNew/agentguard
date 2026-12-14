@@ -1,0 +1,7 @@
+- id: agentguard
+  name: AgentGuard AI & MCP Security Scan
+  description: Scan MCP configs, AI agent skills, and rule files for prompt injection, hidden Unicode, and secret leaks.
+  entry: agentguard scan
+  language: python
+  types: [text]
+  pass_filenames: true

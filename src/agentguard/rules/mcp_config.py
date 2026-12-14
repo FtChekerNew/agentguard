@@ -1,0 +1,421 @@
+"""Detection rules for insecure MCP server configurations and supply-chain risks (AG201-AG206)."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+from agentguard.discovery import is_mcp_config_file
+from agentguard.models import Category, Finding, RuleMeta, Severity
+
+RULES: tuple[RuleMeta, ...] = (
+    RuleMeta(
+        rule_id="AG201",
+        title="Remote script piped directly to shell",
+        description=(
+            "Detects `curl | sh`, `wget | bash`, or `irm | iex` remote execution patterns "
+            "in MCP configs, skills, or agent instructions."
+        ),
+        severity=Severity.CRITICAL,
+        category=Category.MCP_CONFIG,
+        cwe="CWE-78",
+        owasp_llm="LLM05:2025",
+        remediation=(
+            "Download verified artifacts with checksum/signature checks "
+            "instead of piping remote scripts to a shell."
+        ),
+    ),
+    RuleMeta(
+        rule_id="AG202",
+        title="Unpinned package runner in MCP server config",
+        description=(
+            "Detects MCP server entries using `npx -y <pkg>`, `uvx <pkg>`, or `bunx <pkg>` "
+            "without pinning an explicit package version, exposing the host to supply-chain risks."
+        ),
+        severity=Severity.MEDIUM,
+        category=Category.MCP_CONFIG,
+        cwe="CWE-829",
+        owasp_llm="LLM03:2025",
+        remediation="Pin the exact package version (e.g., `@scope/pkg@1.2.3` or `pkg==1.2.3`).",
+    ),
+    RuleMeta(
+        rule_id="AG203",
+        title="Raw shell interpreter execution in MCP server command",
+        description=(
+            "Detects MCP server configurations invoking a shell interpreter (`sh -c`, `bash -c`, "
+            "`cmd /c`, `powershell -Command`) directly, increasing command-injection risk."
+        ),
+        severity=Severity.HIGH,
+        category=Category.MCP_CONFIG,
+        cwe="CWE-78",
+        owasp_llm="LLM06:2025",
+        remediation=(
+            "Invoke the target binary directly with structured `args` "
+            "instead of a shell wrapper."
+        ),
+    ),
+    RuleMeta(
+        rule_id="AG204",
+        title="Insecure unencrypted HTTP remote MCP endpoint",
+        description=(
+            "Detects remote MCP server URLs using plaintext `http://` for non-localhost hosts, "
+            "exposing tokens and tool payloads to MITM interception."
+        ),
+        severity=Severity.HIGH,
+        category=Category.MCP_CONFIG,
+        cwe="CWE-319",
+        owasp_llm="LLM03:2025",
+        remediation="Switch remote MCP server endpoints to `https://` with TLS verification.",
+    ),
+    RuleMeta(
+        rule_id="AG205",
+        title="Overly broad filesystem root granted to MCP server",
+        description=(
+            "Detects MCP server arguments granting access to root directories "
+            "(`/`, `C:\\`, `~`, `$HOME`), violating least privilege."
+        ),
+        severity=Severity.HIGH,
+        category=Category.MCP_CONFIG,
+        cwe="CWE-732",
+        owasp_llm="LLM06:2025",
+        remediation=(
+            "Scope MCP filesystem access strictly to the specific project directory required."
+        ),
+    ),
+    RuleMeta(
+        rule_id="AG206",
+        title="Hardcoded credential inside MCP server `env` block",
+        description=(
+            "Detects literal secret values stored directly inside an MCP server's `env` mapping "
+            "instead of environment variable references."
+        ),
+        severity=Severity.CRITICAL,
+        category=Category.MCP_CONFIG,
+        cwe="CWE-798",
+        owasp_llm="LLM02:2025",
+        remediation=(
+            "Replace literal secrets with env references (e.g. `${API_KEY}`) "
+            "or a secret manager."
+        ),
+    ),
+)
+
+_META_BY_ID = {r.rule_id: r for r in RULES}
+
+_PIPE_TO_SHELL_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"\b(curl|wget)\b[^\n|]{0,200}\|\s*(sudo\s+)?(sh|bash|zsh|dash|python3?|node)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(irm|iwr|invoke-restmethod|invoke-webrequest)\b"
+        r"[^\n|]{0,200}\|\s*(iex|invoke-expression)\b",
+        re.IGNORECASE,
+    ),
+)
+
+_SHELL_COMMANDS = {
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "cmd",
+    "cmd.exe",
+    "powershell",
+    "powershell.exe",
+    "pwsh",
+}
+_SHELL_EXEC_FLAGS = {"-c", "/c", "-command", "-encodedcommand", "-enc"}
+
+_LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "host.docker.internal"}
+
+_BROAD_ROOTS = {
+    "/",
+    "/*",
+    "~",
+    "~/",
+    "$home",
+    "${home}",
+    "%userprofile%",
+    "c:\\",
+    "c:/",
+    "d:\\",
+    "d:/",
+    "/users",
+    "/home",
+    "/etc",
+    "/var",
+}
+
+_SENSITIVE_ENV_KEY_RE = re.compile(
+    r"(KEY|TOKEN|SECRET|PASSWORD|PASSWD|AUTH|CREDENTIAL|PAT|BEARER|COOKIE|PRIVATE)",
+    re.IGNORECASE,
+)
+
+_PLACEHOLDER_VALUE_RE = re.compile(
+    r"^(\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|%[A-Za-z_][A-Za-z0-9_]*%|<[^>]+>|"
+    r"YOUR_[A-Z0-9_]+|REPLACE_ME|CHANGEME|TODO|xxx+|dummy|example|"
+    r"test_?token|placeholder|)$",
+    re.IGNORECASE,
+)
+
+# Version pinning check for npm (`pkg@1.2.3` or `@scope/pkg@1.2.3`) and Python (`pkg==1.2.3`).
+_NPM_PINNED_RE = re.compile(
+    r"^(@[^/\s]+/)?[^@\s]+@[0-9]+\.[0-9]+(\.[0-9]+)?([-+][A-Za-z0-9.\-]+)?$"
+)
+_PY_PINNED_RE = re.compile(r"^[A-Za-z0-9._\-]+==[0-9][A-Za-z0-9.*+\-_]*$")
+
+
+def _find_line(lines: list[str], needle: str) -> int:
+    if not needle:
+        return 1
+    for idx, line in enumerate(lines, start=1):
+        if needle in line:
+            return idx
+    return 1
+
+
+def _extract_mcp_servers(data: Any) -> dict[str, dict[str, Any]]:
+    """Extract server definitions from common MCP JSON layouts."""
+    if not isinstance(data, dict):
+        return {}
+    servers: dict[str, dict[str, Any]] = {}
+    for container_key in ("mcpServers", "servers", "mcp_servers"):
+        block = data.get(container_key)
+        if isinstance(block, dict):
+            for name, cfg in block.items():
+                if isinstance(cfg, dict):
+                    servers[str(name)] = cfg
+    # Handle nested mcp.servers layout (e.g., VS Code settings)
+    mcp_block = data.get("mcp")
+    if isinstance(mcp_block, dict):
+        nested = mcp_block.get("servers")
+        if isinstance(nested, dict):
+            for name, cfg in nested.items():
+                if isinstance(cfg, dict):
+                    servers[str(name)] = cfg
+    return servers
+
+
+def _extract_package_arg(command: str, args: list[str]) -> str | None:
+    """Return the package specifier passed to npx/uvx/bunx/pnpx, if present."""
+    cmd_base = Path(command).name.lower()
+    if cmd_base not in {"npx", "npx.cmd", "uvx", "uvx.exe", "bunx", "pnpx"}:
+        return None
+    skip_next = False
+    for arg in args:
+        if skip_next:
+            skip_next = False
+            continue
+        if arg in {"-p", "--package", "--from", "--with", "--python"}:
+            skip_next = True
+            continue
+        if arg.startswith("-"):
+            continue
+        return arg
+    return None
+
+
+def _is_pinned_package(command: str, pkg: str) -> bool:
+    cmd_base = Path(command).name.lower()
+    if pkg.startswith((".", "/", "\\")):
+        return True
+    if cmd_base.startswith("uvx"):
+        return bool(_PY_PINNED_RE.match(pkg) or _NPM_PINNED_RE.match(pkg))
+    return bool(_NPM_PINNED_RE.match(pkg))
+
+
+def scan_mcp_config(content: str, file_path: str) -> list[Finding]:
+    """Scan files for remote pipe-to-shell commands and MCP server security issues."""
+    findings: list[Finding] = []
+    lines = content.splitlines()
+
+    # AG201 applies to all files (MCP configs, skills, rules)
+    for line_no, line in enumerate(lines, start=1):
+        for pattern in _PIPE_TO_SHELL_PATTERNS:
+            match = pattern.search(line)
+            if match:
+                meta = _META_BY_ID["AG201"]
+                findings.append(
+                    Finding(
+                        rule_id=meta.rule_id,
+                        title=meta.title,
+                        message=(
+                        f"Detected remote script piped directly to shell: {match.group(0)!r}."
+                    ),
+                        severity=meta.severity,
+                        category=meta.category,
+                        file_path=file_path,
+                        line=line_no,
+                        column=match.start() + 1,
+                        snippet=line.strip()[:140],
+                        remediation=meta.remediation,
+                        cwe=meta.cwe,
+                        owasp_llm=meta.owasp_llm,
+                    )
+                )
+                break
+
+    # Structured MCP JSON checks (AG202-AG206)
+    path_obj = Path(file_path)
+    if not (path_obj.suffix.lower() in {".json", ".jsonc"} or is_mcp_config_file(path_obj)):
+        return findings
+
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError:
+        return findings
+
+    servers = _extract_mcp_servers(data)
+    if not servers:
+        return findings
+
+    for server_name, cfg in servers.items():
+        server_line = _find_line(lines, f'"{server_name}"')
+        command = cfg.get("command")
+        raw_args = cfg.get("args")
+        args = [str(a) for a in raw_args] if isinstance(raw_args, list) else []
+
+        # AG202: Unpinned npx/uvx/bunx package execution
+        if isinstance(command, str):
+            pkg = _extract_package_arg(command, args)
+            if pkg and not _is_pinned_package(command, pkg):
+                meta = _META_BY_ID["AG202"]
+                findings.append(
+                    Finding(
+                        rule_id=meta.rule_id,
+                        title=meta.title,
+                        message=(
+                            f"MCP server `{server_name}` runs unpinned package "
+                            f"`{pkg}` via `{command}`."
+                        ),
+                        severity=meta.severity,
+                        category=meta.category,
+                        file_path=file_path,
+                        line=_find_line(lines, pkg) or server_line,
+                        column=1,
+                        snippet=f'"{server_name}": {command} {" ".join(args)}'[:140],
+                        remediation=meta.remediation,
+                        cwe=meta.cwe,
+                        owasp_llm=meta.owasp_llm,
+                    )
+                )
+
+            # AG203: Raw shell interpreter execution
+            cmd_base = Path(command).name.lower()
+            lower_args = [a.lower() for a in args]
+            if cmd_base in _SHELL_COMMANDS and any(
+                flag in _SHELL_EXEC_FLAGS for flag in lower_args
+            ):
+                meta = _META_BY_ID["AG203"]
+                findings.append(
+                    Finding(
+                        rule_id=meta.rule_id,
+                        title=meta.title,
+                        message=(
+                            f"MCP server `{server_name}` spawns raw shell `{command}` "
+                            "with inline execution flag."
+                        ),
+                        severity=meta.severity,
+                        category=meta.category,
+                        file_path=file_path,
+                        line=_find_line(lines, command) or server_line,
+                        column=1,
+                        snippet=f'"{server_name}": {command} {" ".join(args)}'[:140],
+                        remediation=meta.remediation,
+                        cwe=meta.cwe,
+                        owasp_llm=meta.owasp_llm,
+                    )
+                )
+
+        # AG204: Insecure HTTP remote MCP endpoint
+        for url_key in ("url", "serverUrl", "endpoint", "sseUrl"):
+            url_val = cfg.get(url_key)
+            if isinstance(url_val, str) and url_val.lower().startswith("http://"):
+                parsed = urlparse(url_val)
+                host = (parsed.hostname or "").lower()
+                if host and host not in _LOCAL_HOSTS:
+                    meta = _META_BY_ID["AG204"]
+                    findings.append(
+                        Finding(
+                            rule_id=meta.rule_id,
+                            title=meta.title,
+                            message=(
+                                f"MCP server `{server_name}` connects over plaintext "
+                                f"HTTP to `{host}`."
+                            ),
+                            severity=meta.severity,
+                            category=meta.category,
+                            file_path=file_path,
+                            line=_find_line(lines, url_val) or server_line,
+                            column=1,
+                            snippet=f'"{url_key}": "{url_val}"'[:140],
+                            remediation=meta.remediation,
+                            cwe=meta.cwe,
+                            owasp_llm=meta.owasp_llm,
+                        )
+                    )
+
+        # AG205: Overly broad filesystem root in args
+        for arg in args:
+            normalized = arg.strip().lower()
+            if normalized in _BROAD_ROOTS:
+                meta = _META_BY_ID["AG205"]
+                findings.append(
+                    Finding(
+                        rule_id=meta.rule_id,
+                        title=meta.title,
+                        message=(
+                            f"MCP server `{server_name}` passes overly broad "
+                            f"filesystem path `{arg}`."
+                        ),
+                        severity=meta.severity,
+                        category=meta.category,
+                        file_path=file_path,
+                        line=_find_line(lines, f'"{arg}"') or server_line,
+                        column=1,
+                        snippet=f'"{server_name}" args: {args}'[:140],
+                        remediation=meta.remediation,
+                        cwe=meta.cwe,
+                        owasp_llm=meta.owasp_llm,
+                    )
+                )
+                break
+
+        # AG206: Hardcoded credentials in MCP `env` block
+        env_block = cfg.get("env")
+        if isinstance(env_block, dict):
+            for env_key, env_val in env_block.items():
+                if not isinstance(env_val, str):
+                    continue
+                val_stripped = env_val.strip()
+                if (
+                    _SENSITIVE_ENV_KEY_RE.search(str(env_key))
+                    and len(val_stripped) >= 8
+                    and not _PLACEHOLDER_VALUE_RE.match(val_stripped)
+                ):
+                    meta = _META_BY_ID["AG206"]
+                    redacted = val_stripped[:4] + "****" + val_stripped[-2:]
+                    findings.append(
+                        Finding(
+                            rule_id=meta.rule_id,
+                            title=meta.title,
+                            message=(
+                                f"MCP server `{server_name}` hardcodes sensitive env `{env_key}`."
+                            ),
+                            severity=meta.severity,
+                            category=meta.category,
+                            file_path=file_path,
+                            line=_find_line(lines, f'"{env_key}"') or server_line,
+                            column=1,
+                            snippet=f'"{env_key}": "{redacted}"',
+                            remediation=meta.remediation,
+                            cwe=meta.cwe,
+                            owasp_llm=meta.owasp_llm,
+                        )
+                    )
+
+    return findings

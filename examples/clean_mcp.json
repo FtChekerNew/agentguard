@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": [
+        "-y",
+        "@modelcontextprotocol/server-filesystem@0.6.2",
+        "./workspace"
+      ]
+    },
+    "local-dev": {
+      "url": "http://127.0.0.1:8080/sse"
+    },
+    "remote-secure": {
+      "url": "https://mcp.example.com/sse",
+      "env": {
+        "API_TOKEN": "${MCP_API_TOKEN}"
+      }
+    }
+  }
+}
