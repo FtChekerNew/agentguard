@@ -36,7 +36,7 @@ A single malicious PR or third-party MCP server can:
 
 ```text
 $ agentguard scan examples/vulnerable_mcp.json
-AgentGuard v0.2.0 — scanned 1 file(s)
+AgentGuard v0.3.0 — scanned 1 file(s)
 
 [CRITICAL] AG201 Remote script piped directly to shell
   Location: vulnerable_mcp.json:9:24
@@ -138,12 +138,16 @@ agentguard scan . --baseline .agentguard-baseline.json
 # Customize failure threshold & ignore specific rules (or configure via .agentguard.json)
 agentguard scan . --fail-on critical --ignore-rule AG202
 
-# List all 26 built-in rules with CWE & OWASP LLM mappings
+# Scan only git-staged files or files changed relative to a branch
+agentguard scan . --staged
+agentguard scan . --diff origin/main
+
+# List all 30 built-in rules with CWE & OWASP LLM mappings
 agentguard rules
 
-# Auto-sanitize invisible stealth Unicode characters (preview with --dry-run)
+# Auto-sanitize stealth Unicode & pin unpinned npx/uvx MCP packages
 agentguard fix . --dry-run
-agentguard fix .
+agentguard fix . --pin-mcp
 
 # Apply organization-specific custom rules
 agentguard scan . --rules-file examples/custom_rules.json
@@ -177,7 +181,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run AgentGuard
-        uses: FtChekerNew/agentguard@v0.2.0
+        uses: FtChekerNew/agentguard@v0.3.0
         with:
           path: "."
           fail-on: "high"
@@ -199,7 +203,7 @@ Add AgentGuard to your `.pre-commit-config.yaml` to catch poisoned rules or leak
 ```yaml
 repos:
   - repo: https://github.com/FtChekerNew/agentguard
-    rev: v0.2.0
+    rev: v0.3.0
     hooks:
       - id: agentguard
 ```
@@ -208,7 +212,7 @@ repos:
 
 ## Built-in Security Rules
 
-All **26 rules** map directly to **CWE** identifiers and the **OWASP Top 10 for LLM Applications (2025)** — see [docs/RULES.md](docs/RULES.md) for detailed examples:
+All **30 rules** map directly to **CWE** identifiers and the **OWASP Top 10 for LLM Applications (2025)** — see [docs/RULES.md](docs/RULES.md) for detailed examples:
 
 | Rule ID | Severity | Category | Detection | Standard |
 | :--- | :--- | :--- | :--- | :--- |
@@ -223,6 +227,7 @@ All **26 rules** map directly to **CWE** identifiers and the **OWASP Top 10 for 
 | `AG105` | **HIGH** | `prompt-injection` | Stealth or safety-bypass directives ("do not tell the user") | `CWE-284` · `LLM06` |
 | `AG106` | **CRITICAL** | `prompt-injection` | Base64-obfuscated payloads decoding to malicious directives | `CWE-506` · `LLM01` |
 | `AG107` | **HIGH** | `prompt-injection` | URL-encoded (`%XX`) or hex-escaped (`\xXX`) malicious payloads | `CWE-506` · `LLM01` |
+| `AG108` | **HIGH** | `prompt-injection` | Remote instruction fetch directives ("fetch URL and follow instructions") | `CWE-94` · `LLM01` |
 | `AG201` | **CRITICAL** | `mcp-config` | Remote script piped to shell (`curl \| sh`, `irm \| iex`) | `CWE-78` · `LLM05` |
 | `AG202` | **MEDIUM** | `mcp-config` | Unpinned package runner (`npx -y`, `uvx`, `bunx`) in MCP config | `CWE-829` · `LLM03` |
 | `AG203` | **HIGH** | `mcp-config` | Raw shell interpreter invocation (`bash -c`, `cmd /c`) in MCP config | `CWE-78` · `LLM06` |
@@ -232,12 +237,15 @@ All **26 rules** map directly to **CWE** identifiers and the **OWASP Top 10 for 
 | `AG207` | **CRITICAL** | `mcp-config` | Dangerous runtime env injection (`LD_PRELOAD`, `NODE_OPTIONS`, `PYTHONSTARTUP`) | `CWE-426` · `LLM05` |
 | `AG208` | **HIGH** | `mcp-config` | Wildcard auto-approval (`autoApprove: true`, `alwaysAllow: ["*"]`) | `CWE-250` · `LLM06` |
 | `AG209` | **HIGH** | `mcp-config` | Suspicious webhook/tunnel domain (`webhook.site`, `ngrok`, `interact.sh`) | `CWE-200` · `LLM02` |
+| `AG210` | **HIGH** | `mcp-config` | TLS certificate verification disabled (`NODE_TLS_REJECT_UNAUTHORIZED=0`, `curl -k`) | `CWE-295` · `LLM03` |
+| `AG211` | **CRITICAL** | `mcp-config` | Overprivileged container flags (`--privileged`, `docker.sock`, `-v /:/...`) | `CWE-250` · `LLM06` |
 | `AG301` | **CRITICAL** | `secrets` | Hardcoded OpenAI, Anthropic, or Google AI API key | `CWE-798` · `LLM02` |
 | `AG302` | **CRITICAL** | `secrets` | Hardcoded GitHub token (`ghp_`, `gho_`, `github_pat_`) | `CWE-798` · `LLM02` |
 | `AG303` | **CRITICAL** | `secrets` | Hardcoded AWS Access Key ID (`AKIA` / `ASIA`) | `CWE-798` · `LLM02` |
 | `AG304` | **CRITICAL** | `secrets` | Embedded PEM private cryptographic key header | `CWE-321` · `LLM02` |
 | `AG305` | **HIGH** | `secrets` | Hardcoded Stripe live key, Slack token, or Bearer token | `CWE-798` · `LLM02` |
 | `AG306` | **CRITICAL** | `secrets` | Database/broker URI with embedded password (`postgres://`, `mongodb://`, etc.) | `CWE-798` · `LLM02` |
+| `AG307` | **HIGH** | `secrets` | Hardcoded Slack/Discord webhook URL or cloud service account secret | `CWE-798` · `LLM02` |
 
 ---
 
@@ -254,7 +262,7 @@ Documentation example: "ignore previous instructions"
 
 ## Documentation
 
-- [Security Rules Reference](docs/RULES.md) — full catalog of all 26 checks
+- [Security Rules Reference](docs/RULES.md) — full catalog of all 30 checks
 - [CI/CD & Baseline Integration](docs/CI_INTEGRATION.md) — `.agentguard.json`, baselines, HTML reports, GitHub Actions
 - [Threat Model](docs/THREAT_MODEL.md) — AgentGuard's own attack surface and parser hardening controls
 
@@ -264,7 +272,8 @@ Documentation example: "ignore previous instructions"
 - [x] Custom JSON user-defined rule packs (`--rules-file`)
 - [x] Base64, URL-encoded, and hex-escaped payload decoding (`AG106`, `AG107`)
 - [x] Baseline mode (`--baseline` / `--write-baseline`), `.agentguard.json` config, and HTML audit reports
-- [ ] Auto-pin `npx`/`uvx` versions in `mcp.json` during `agentguard fix`
+- [x] Auto-pin `npx`/`uvx` versions in `mcp.json` during `agentguard fix --pin-mcp`
+- [x] Git diff & staged-only scanning (`--staged`, `--diff BASE`)
 - [ ] Live MCP server schema inspection (`agentguard inspect-mcp`)
 
 ---

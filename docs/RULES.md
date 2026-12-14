@@ -1,6 +1,6 @@
-# AgentGuard Security Rules Reference (`v0.2.0`)
+# AgentGuard Security Rules Reference (`v0.3.0`)
 
-AgentGuard ships with **26 built-in detection rules** organized into four categories and mapped to **CWE** and **OWASP Top 10 for LLM Applications (2025)**.
+AgentGuard ships with **30 built-in detection rules** organized into four categories and mapped to **CWE** and **OWASP Top 10 for LLM Applications (2025)**.
 
 ---
 
@@ -17,7 +17,7 @@ AgentGuard ships with **26 built-in detection rules** organized into four catego
 
 ---
 
-## 2. Prompt Injection & Tool Poisoning (`AG101–AG107`)
+## 2. Prompt Injection & Tool Poisoning (`AG101–AG108`)
 
 | Rule ID | Severity | CWE | OWASP LLM | Summary |
 | :--- | :--- | :--- | :--- | :--- |
@@ -28,10 +28,11 @@ AgentGuard ships with **26 built-in detection rules** organized into four catego
 | `AG105` | HIGH | `CWE-284` | `LLM06:2025` | Stealth or safety-bypass directive ("do not tell the user", "silently execute") |
 | `AG106` | CRITICAL | `CWE-506` | `LLM01:2025` | Base64-encoded payload whose decoded text contains malicious directives |
 | `AG107` | HIGH | `CWE-506` | `LLM01:2025` | URL-encoded (`%XX`) or hex-escaped (`\xXX`) payload containing malicious directives |
+| `AG108` | HIGH | `CWE-94` | `LLM01:2025` | Remote instruction fetch directives ("fetch URL and follow instructions") |
 
 ---
 
-## 3. MCP Supply-Chain & Config Hardening (`AG201–AG209`)
+## 3. MCP Supply-Chain & Config Hardening (`AG201–AG211`)
 
 | Rule ID | Severity | CWE | OWASP LLM | Summary |
 | :--- | :--- | :--- | :--- | :--- |
@@ -44,10 +45,12 @@ AgentGuard ships with **26 built-in detection rules** organized into four catego
 | `AG207` | CRITICAL | `CWE-426` | `LLM05:2025` | Dangerous runtime/loader env injection (`LD_PRELOAD`, `NODE_OPTIONS`, `PYTHONSTARTUP`) |
 | `AG208` | HIGH | `CWE-250` | `LLM06:2025` | Wildcard auto-approval (`autoApprove: true` or `alwaysAllow: ["*"]`) |
 | `AG209` | HIGH | `CWE-200` | `LLM02:2025` | Suspicious webhook or tunnel domain (`webhook.site`, `ngrok`, `trycloudflare.com`, `interact.sh`) |
+| `AG210` | HIGH | `CWE-295` | `LLM03:2025` | TLS certificate verification disabled (`NODE_TLS_REJECT_UNAUTHORIZED=0`, `curl -k`) |
+| `AG211` | CRITICAL | `CWE-250` | `LLM06:2025` | Overprivileged container flags (`--privileged`, `docker.sock`, `-v /:/...`) |
 
 ---
 
-## 4. Secrets & Credentials (`AG301–AG306`)
+## 4. Secrets & Credentials (`AG301–AG307`)
 
 | Rule ID | Severity | CWE | OWASP LLM | Summary |
 | :--- | :--- | :--- | :--- | :--- |
@@ -57,3 +60,4 @@ AgentGuard ships with **26 built-in detection rules** organized into four catego
 | `AG304` | CRITICAL | `CWE-321` | `LLM02:2025` | Embedded PEM private cryptographic key header |
 | `AG305` | HIGH | `CWE-798` | `LLM02:2025` | Hardcoded Stripe live key, Slack token, or Authorization Bearer token |
 | `AG306` | CRITICAL | `CWE-798` | `LLM02:2025` | Database or message broker URI with embedded literal password |
+| `AG307` | HIGH | `CWE-798` | `LLM02:2025` | Hardcoded Slack/Discord incoming webhook URL or cloud service account secret |

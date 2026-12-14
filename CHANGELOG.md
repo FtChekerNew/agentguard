@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.0] - 2026-12-14
+
+### Added
+- **4 new security rules (30 built-in rules total):**
+  - `AG108`: Remote instruction fetch directives ("fetch URL and follow instructions").
+  - `AG210`: TLS certificate verification disabled (`NODE_TLS_REJECT_UNAUTHORIZED=0`, `PYTHONHTTPSVERIFY=0`, `GIT_SSL_NO_VERIFY`, `curl -k`).
+  - `AG211`: Overprivileged Docker/Podman container flags in MCP configs (`--privileged`, `--net=host`, `/var/run/docker.sock`, root host bind mounts).
+  - `AG307`: Hardcoded Slack and Discord incoming webhook URLs (with automatic redaction).
+- **MCP package auto-pinning (`agentguard fix --pin-mcp`):** Resolves latest npm and PyPI versions for unpinned `npx`/`uvx`/`bunx` MCP servers.
+- **Git diff & staged-only scanning (`--staged`, `--diff BASE`):** Audit only changed files in pre-commit and PR pipelines.
+- **Expanded GitHub Action (`action.yml`):** Added `baseline`, `rules-file`, and `html-file` inputs.
+
 ## [0.2.1] - 2026-12-14
 
 ### Changed

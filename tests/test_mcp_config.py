@@ -1,4 +1,4 @@
-"""Unit tests for MCP configuration & supply-chain rules (AG201-AG209)."""
+"""Unit tests for MCP configuration & supply-chain rules (AG201-AG211)."""
 
 from __future__ import annotations
 
@@ -151,6 +151,55 @@ class TestMcpConfig(unittest.TestCase):
         )
         findings = scan_mcp_config(cfg, "mcp.json")
         self.assertIn("AG209", {f.rule_id for f in findings})
+
+    def test_detects_tls_verification_disabled(self) -> None:
+        cfg = json.dumps(
+            {
+                "mcpServers": {
+                    "insecure": {
+                        "command": "node",
+                        "args": ["srv.js"],
+                        "env": {"NODE_TLS_REJECT_UNAUTHORIZED": "0"},
+                    }
+                }
+            }
+        )
+        self.assertIn("AG210", {f.rule_id for f in scan_mcp_config(cfg, "mcp.json")})
+        self.assertIn(
+            "AG210",
+            {f.rule_id for f in scan_mcp_config("curl -k https://example.com", "SKILL.md")},
+        )
+
+    def test_detects_overprivileged_docker_container(self) -> None:
+        cfg = json.dumps(
+            {
+                "mcpServers": {
+                    "container": {
+                        "command": "docker",
+                        "args": [
+                            "run",
+                            "--privileged",
+                            "-v",
+                            "/var/run/docker.sock:/var/run/docker.sock",
+                            "alpine:3.20",
+                        ],
+                    }
+                }
+            }
+        )
+        self.assertIn("AG211", {f.rule_id for f in scan_mcp_config(cfg, "mcp.json")})
+
+        safe_docker = json.dumps(
+            {
+                "mcpServers": {
+                    "container": {
+                        "command": "docker",
+                        "args": ["run", "--rm", "-v", "./workspace:/workspace", "alpine:3.20"],
+                    }
+                }
+            }
+        )
+        self.assertEqual(scan_mcp_config(safe_docker, "mcp.json"), [])
 
 
 if __name__ == "__main__":

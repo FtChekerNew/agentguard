@@ -54,3 +54,5 @@ jobs:
           agentguard scan . --no-color
           agentguard scan examples/clean_mcp.json --rules-file examples/custom_rules.json --no-color
           agentguard fix examples/clean_mcp.json --dry-run
+          agentguard fix examples/clean_mcp.json --pin-mcp --dry-run
+          python -c "from agentguard.rules import ALL_RULES; assert len(ALL_RULES) == 30, len(ALL_RULES)"

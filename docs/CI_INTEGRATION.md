@@ -72,7 +72,21 @@ jobs:
 
 ---
 
-## 4. HTML Audit Reports
+## 4. Diff-Only & Staged Scanning (`--staged` / `--diff`)
+
+Speed up pre-commit and PR checks by auditing only modified files:
+
+```bash
+# Audit only staged files before committing
+agentguard scan . --staged
+
+# Audit only files changed in a PR relative to main
+agentguard scan . --diff origin/main
+```
+
+---
+
+## 5. HTML Audit Reports
 
 Export a self-contained dark-mode HTML security report for audit artifacts:
 

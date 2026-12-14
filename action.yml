@@ -31,6 +31,18 @@ inputs:
     description: "Optional path to write a SARIF 2.1.0 report for GitHub Code Scanning"
     required: false
     default: ""
+  html-file:
+    description: "Optional path to write a self-contained HTML security audit report"
+    required: false
+    default: ""
+  baseline:
+    description: "Optional path to a baseline JSON file suppressing known findings"
+    required: false
+    default: ""
+  rules-file:
+    description: "Optional path to a custom JSON rule pack file"
+    required: false
+    default: ""
   python-version:
     description: "Python version to use for running AgentGuard"
     required: false
@@ -57,10 +69,19 @@ runs:
         AG_ALL_FILES: ${{ inputs.all-files }}
         AG_IGNORE_RULES: ${{ inputs.ignore-rules }}
         AG_SARIF_FILE: ${{ inputs.sarif-file }}
+        AG_HTML_FILE: ${{ inputs.html-file }}
+        AG_BASELINE: ${{ inputs.baseline }}
+        AG_RULES_FILE: ${{ inputs.rules-file }}
       run: |
         ARGS=(scan "$AG_PATH" --fail-on "$AG_FAIL_ON" --min-severity "$AG_MIN_SEVERITY")
         if [ "$AG_ALL_FILES" = "true" ]; then
           ARGS+=(--all-files)
+        fi
+        if [ -n "$AG_BASELINE" ]; then
+          ARGS+=(--baseline "$AG_BASELINE")
+        fi
+        if [ -n "$AG_RULES_FILE" ]; then
+          ARGS+=(--rules-file "$AG_RULES_FILE")
         fi
         if [ -n "$AG_IGNORE_RULES" ]; then
           IFS=',' read -ra RULES <<< "$AG_IGNORE_RULES"
@@ -77,6 +98,9 @@ runs:
         SCAN_EXIT=$?
         if [ -n "$AG_SARIF_FILE" ]; then
           agentguard "${ARGS[@]}" --format sarif --output "$AG_SARIF_FILE"
+        fi
+        if [ -n "$AG_HTML_FILE" ]; then
+          agentguard "${ARGS[@]}" --format html --output "$AG_HTML_FILE"
         fi
         agentguard "${ARGS[@]}" --no-color
         exit $SCAN_EXIT

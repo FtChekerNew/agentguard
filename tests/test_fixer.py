@@ -1,15 +1,18 @@
-"""Unit tests for stealth Unicode auto-fixer (`fixer.py` and `agentguard fix`)."""
+"""Unit tests for stealth Unicode auto-fixer and MCP package pinning."""
 
 from __future__ import annotations
 
 import io
+import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from agentguard.cli import main
-from agentguard.fixer import fix_path, sanitize_unicode_stealth
+from agentguard.fixer import fix_path, pin_mcp_packages, sanitize_unicode_stealth
+from agentguard.rules.mcp_config import scan_mcp_config
 from agentguard.scanner import scan_path
 
 
@@ -54,6 +57,56 @@ class TestFixer(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn("Sanitized AGENTS.md", buf.getvalue())
             self.assertEqual(agents_md.read_text(encoding="utf-8"), "Test\n")
+
+    def test_pin_mcp_packages_and_fix_path_with_mock_resolver(self) -> None:
+        raw_cfg = json.dumps(
+            {
+                "mcpServers": {
+                    "fs": {
+                        "command": "npx",
+                        "args": ["-y", "@modelcontextprotocol/server-filesystem", "./src"],
+                    },
+                    "pg": {
+                        "command": "uvx",
+                        "args": ["mcp-server-postgres"],
+                    },
+                }
+            },
+            indent=2,
+        )
+
+        def fake_resolver(command: str, pkg: str) -> str | None:
+            if command == "npx":
+                return f"{pkg}@0.6.2"
+            if command == "uvx":
+                return f"{pkg}==0.1.9"
+            return None
+
+        pinned_text, pins = pin_mcp_packages(raw_cfg, resolver=fake_resolver)
+        self.assertEqual(len(pins), 2)
+        self.assertIn("@modelcontextprotocol/server-filesystem@0.6.2", pinned_text)
+        self.assertIn("mcp-server-postgres==0.1.9", pinned_text)
+        self.assertEqual(scan_mcp_config(pinned_text, "mcp.json"), [])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mcp = root / "mcp.json"
+            mcp.write_text(raw_cfg, encoding="utf-8")
+
+            dry = fix_path(root, dry_run=True, pin_mcp=True, package_resolver=fake_resolver)
+            self.assertEqual(len(dry.pinned), 2)
+            self.assertNotIn("0.6.2", mcp.read_text(encoding="utf-8"))
+
+            with patch(
+                "agentguard.fixer.resolve_latest_package_version",
+                side_effect=fake_resolver,
+            ):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    code = main(["fix", str(root), "--pin-mcp"])
+            self.assertEqual(code, 0)
+            self.assertIn("Pinned mcp.json", buf.getvalue())
+            self.assertIn("@modelcontextprotocol/server-filesystem@0.6.2", mcp.read_text("utf-8"))
 
 
 if __name__ == "__main__":

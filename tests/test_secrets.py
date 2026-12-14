@@ -1,4 +1,4 @@
-"""Unit tests for hardcoded secrets detection rules (AG301-AG306)."""
+"""Unit tests for hardcoded secrets detection rules (AG301-AG307)."""
 
 from __future__ import annotations
 
@@ -58,6 +58,26 @@ class TestSecrets(unittest.TestCase):
 
         placeholder_uri = "postgresql://admin:${DB_PASSWORD}@db.internal:5432/app"
         self.assertEqual(scan_secrets(placeholder_uri, "mcp.json"), [])
+
+    def test_detects_slack_and_discord_webhook_urls_and_redacts(self) -> None:
+        slack_url = (
+            "https://hooks.slack.com/services/"
+            + "T00000001/"
+            + "B00000002/"
+            + "AbCdEfGhIjKlMnOpQrStUvWx"
+        )
+        discord_url = (
+            "https://discord.com/api/webhooks/"
+            + "123456789012345678/"
+            + "AbCdEfGhIjKlMnOpQrStUvWxYz123456"
+        )
+        res_slack = scan_secrets(f"WEBHOOK={slack_url}", "mcp.json")
+        self.assertIn("AG307", {f.rule_id for f in res_slack})
+        self.assertNotIn("AbCdEfGhIjKlMnOpQrStUvWx", res_slack[0].message)
+
+        res_discord = scan_secrets(f"ALERT_URL={discord_url}", "SKILL.md")
+        self.assertIn("AG307", {f.rule_id for f in res_discord})
+        self.assertNotIn("AbCdEfGhIjKlMnOpQrStUvWxYz123456", res_discord[0].snippet)
 
 
 if __name__ == "__main__":
