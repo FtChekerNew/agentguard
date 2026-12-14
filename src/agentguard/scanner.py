@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 
+from agentguard.custom_rules import CustomRuleError, load_custom_rules
 from agentguard.discovery import discover_files
 from agentguard.models import Finding, ScanConfig, ScanResult
-from agentguard.rules import RULE_SCANNERS
+from agentguard.rules import RULE_SCANNERS, RuleScanner
 
 # Supports: `agentguard: ignore` or `agentguard: ignore[AG202, AG205]`
 _IGNORE_DIRECTIVE_RE = re.compile(
@@ -51,6 +53,7 @@ def scan_text(
     content: str,
     file_path: str = "<memory>",
     config: ScanConfig | None = None,
+    extra_scanners: Sequence[RuleScanner] | None = None,
 ) -> list[Finding]:
     """Run all active security rules on an in-memory text payload."""
     cfg = config or ScanConfig()
@@ -59,7 +62,10 @@ def scan_text(
     suppressions = _extract_line_suppressions(lines)
 
     raw_findings: list[Finding] = []
-    for rule_fn in RULE_SCANNERS:
+    scanners = list(RULE_SCANNERS)
+    if extra_scanners:
+        scanners.extend(extra_scanners)
+    for rule_fn in scanners:
         raw_findings.extend(rule_fn(content, file_path))
 
     filtered: list[Finding] = []
@@ -94,6 +100,14 @@ def scan_path(target: str | Path, config: ScanConfig | None = None) -> ScanResul
         result.errors.append(f"Target path does not exist: {target_path}")
         return result
 
+    extra_scanners: list[RuleScanner] = []
+    if cfg.custom_rules_file is not None:
+        try:
+            _, extra_scanners = load_custom_rules(cfg.custom_rules_file)
+        except (CustomRuleError, OSError) as exc:
+            result.errors.append(str(exc))
+            return result
+
     resolved_root = target_path.resolve() if target_path.is_dir() else target_path.resolve().parent
     files = discover_files(
         target_path,
@@ -123,7 +137,12 @@ def scan_path(target: str | Path, config: ScanConfig | None = None) -> ScanResul
 
         content = raw_bytes.decode("utf-8", errors="replace")
         result.files_scanned.append(display_path)
-        findings = scan_text(content, file_path=display_path, config=cfg)
+        findings = scan_text(
+            content,
+            file_path=display_path,
+            config=cfg,
+            extra_scanners=extra_scanners,
+        )
         result.findings.extend(findings)
 
     return result

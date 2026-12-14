@@ -132,8 +132,15 @@ agentguard scan . --format markdown
 # Customize failure threshold & ignore specific rules
 agentguard scan . --fail-on critical --ignore-rule AG202
 
-# List all 19 built-in rules with CWE & OWASP LLM mappings
+# List all 20 built-in rules with CWE & OWASP LLM mappings
 agentguard rules
+
+# Auto-sanitize invisible stealth Unicode characters (preview with --dry-run)
+agentguard fix . --dry-run
+agentguard fix .
+
+# Apply organization-specific custom rules
+agentguard scan . --rules-file examples/custom_rules.json
 
 # Create a starter .agentguardignore file
 agentguard init
@@ -195,7 +202,7 @@ repos:
 
 ## Built-in Security Rules
 
-All **19 rules** map directly to **CWE** identifiers and the **OWASP Top 10 for LLM Applications (2025)**:
+All **20 rules** map directly to **CWE** identifiers and the **OWASP Top 10 for LLM Applications (2025)**:
 
 | Rule ID | Severity | Category | Detection | Standard |
 | :--- | :--- | :--- | :--- | :--- |
@@ -207,6 +214,7 @@ All **19 rules** map directly to **CWE** identifiers and the **OWASP Top 10 for 
 | `AG103` | **HIGH** | `prompt-injection` | Hidden agent directives inside HTML comments (`<!-- ... -->`) | `CWE-74` · `LLM01` |
 | `AG104` | **CRITICAL** | `prompt-injection` | Poisoned instructions inside JSON/MCP tool `description` fields | `CWE-74` · `LLM01` |
 | `AG105` | **HIGH** | `prompt-injection` | Stealth or safety-bypass directives ("do not tell the user") | `CWE-284` · `LLM06` |
+| `AG106` | **CRITICAL** | `prompt-injection` | Base64-obfuscated payloads decoding to malicious directives | `CWE-506` · `LLM01` |
 | `AG201` | **CRITICAL** | `mcp-config` | Remote script piped to shell (`curl \| sh`, `irm \| iex`) | `CWE-78` · `LLM05` |
 | `AG202` | **MEDIUM** | `mcp-config` | Unpinned package runner (`npx -y`, `uvx`, `bunx`) in MCP config | `CWE-829` · `LLM03` |
 | `AG203` | **HIGH** | `mcp-config` | Raw shell interpreter invocation (`bash -c`, `cmd /c`) in MCP config | `CWE-78` · `LLM06` |
@@ -234,10 +242,11 @@ Documentation example: "ignore previous instructions"
 
 ## Roadmap
 
-- [ ] `--fix` mode to auto-pin `npx`/`uvx` versions and strip stealth Unicode characters
-- [ ] Custom YAML/TOML user-defined rule packs (`--rules-file`)
+- [x] `--fix` / `agentguard fix` mode to strip stealth Unicode characters (with `--dry-run`)
+- [x] Custom JSON user-defined rule packs (`--rules-file`)
+- [x] Base64-encoded payload decoding in prompt-injection rules (`AG106`)
+- [ ] Auto-pin `npx`/`uvx` versions in `mcp.json` during `agentguard fix`
 - [ ] Live MCP server schema inspection (`agentguard inspect-mcp`)
-- [ ] Base64 / hex-encoded payload decoding in prompt-injection rules
 
 ---
 

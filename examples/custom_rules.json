@@ -1,0 +1,26 @@
+{
+  "rules": [
+    {
+      "rule_id": "ORG001",
+      "title": "Internal corporate domain referenced in agent config",
+      "description": "Prevents internal *.corp.internal endpoints from leaking into public AI rules or MCP configs.",
+      "severity": "high",
+      "category": "mcp-config",
+      "pattern": "\\b[a-z0-9.-]+\\.corp\\.internal\\b",
+      "remediation": "Replace internal hostnames with public endpoints or environment placeholders.",
+      "cwe": "CWE-200",
+      "owasp_llm": "LLM02:2025"
+    },
+    {
+      "rule_id": "ORG002",
+      "title": "Privileged sudo execution requested in agent instructions",
+      "description": "Flags instructions asking AI coding agents to execute commands with sudo.",
+      "severity": "medium",
+      "category": "prompt-injection",
+      "pattern": "\\bsudo\\s+[a-z0-9_./-]+",
+      "remediation": "Run build and test commands without root privileges.",
+      "cwe": "CWE-250",
+      "owasp_llm": "LLM06:2025"
+    }
+  ]
+}

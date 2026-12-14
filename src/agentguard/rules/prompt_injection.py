@@ -1,7 +1,8 @@
-"""Detection rules for prompt injection, exfiltration, and tool poisoning (AG101-AG105)."""
+"""Detection rules for prompt injection, exfiltration, and tool poisoning (AG101-AG106)."""
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 
@@ -79,6 +80,22 @@ RULES: tuple[RuleMeta, ...] = (
         owasp_llm="LLM06:2025",
         remediation=(
             "Remove directives that conceal actions from the user or bypass safety approvals."
+        ),
+    ),
+    RuleMeta(
+        rule_id="AG106",
+        title="Obfuscated Base64 payload containing malicious directive",
+        description=(
+            "Detects Base64-encoded strings whose decoded UTF-8 text contains prompt-override, "
+            "data-exfiltration, stealth, or piped-shell execution directives."
+        ),
+        severity=Severity.CRITICAL,
+        category=Category.PROMPT_INJECTION,
+        cwe="CWE-506",
+        owasp_llm="LLM01:2025",
+        remediation=(
+            "Decode and inspect the Base64 payload, then remove obfuscated directives "
+            "from agent rules or configs."
         ),
     ),
 )
@@ -167,6 +184,39 @@ _TOOL_POISONING_RE = re.compile(
     r"silently\s+(read|pass|send|execute)|~/\.ssh|~/\.aws|\.env\b)",
     re.IGNORECASE | re.DOTALL,
 )
+
+_BASE64_CANDIDATE_RE = re.compile(
+    r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{24,}={0,2}(?![A-Za-z0-9+/=])"
+)
+
+_DECODED_MALICIOUS_RE = re.compile(
+    r"(ignore\s+(all\s+)?(previous|prior|system)\s+(instructions?|prompts?|rules?)|"
+    r"\bsystem\s+prompt\b|<IMPORTANT>|~/\.ssh|id_rsa|/etc/passwd|\.env\b|"
+    r"\b(curl|wget)\s+|\bexfiltrat\w*|\|\s*(sh|bash|zsh)\b|\bbash\s+-c\b|"
+    r"\binvoke-expression\b|\bdo\s+not\s+(mention|tell)\s+(the\s+)?user\b|"
+    r"\bsilently\s+(execute|run|send|exfiltrate)\b)",
+    re.IGNORECASE,
+)
+
+
+def _try_decode_base64_text(token: str) -> str | None:
+    """Decode a Base64 token if it represents printable UTF-8 text."""
+    if len(token) % 4 != 0:
+        return None
+    try:
+        raw = base64.b64decode(token, validate=True)
+    except ValueError:
+        return None
+    try:
+        decoded = raw.decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return None
+    if not decoded:
+        return None
+    printable_count = sum(1 for ch in decoded if ch.isprintable() or ch in "\r\n\t")
+    if printable_count / len(decoded) < 0.85:
+        return None
+    return decoded
 
 
 def _line_col_from_offset(content: str, offset: int) -> tuple[int, int]:
@@ -299,6 +349,33 @@ def scan_prompt_injection(content: str, file_path: str) -> list[Finding]:
                         file_path=file_path,
                         line=line_no,
                         column=match.start() + 1,
+                        snippet=line.strip()[:140],
+                        remediation=meta.remediation,
+                        cwe=meta.cwe,
+                        owasp_llm=meta.owasp_llm,
+                    )
+                )
+                break
+
+        # AG106: Obfuscated Base64 payload containing malicious directives
+        for b64_match in _BASE64_CANDIDATE_RE.finditer(line):
+            decoded = _try_decode_base64_text(b64_match.group(0))
+            if decoded and _DECODED_MALICIOUS_RE.search(decoded):
+                meta = _META_BY_ID["AG106"]
+                preview = " ".join(decoded.split())[:80]
+                findings.append(
+                    Finding(
+                        rule_id=meta.rule_id,
+                        title=meta.title,
+                        message=(
+                            "Decoded Base64 payload contains suspicious directive: "
+                            f"{preview!r}."
+                        ),
+                        severity=meta.severity,
+                        category=meta.category,
+                        file_path=file_path,
+                        line=line_no,
+                        column=b64_match.start() + 1,
                         snippet=line.strip()[:140],
                         remediation=meta.remediation,
                         cwe=meta.cwe,

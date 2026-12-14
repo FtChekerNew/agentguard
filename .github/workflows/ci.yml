@@ -47,3 +47,5 @@ jobs:
           fi
           agentguard scan examples/vulnerable_mcp.json --format sarif --output report.sarif || true
           test -s report.sarif
+          agentguard scan examples/clean_mcp.json --rules-file examples/custom_rules.json --no-color
+          agentguard fix examples/clean_mcp.json --dry-run

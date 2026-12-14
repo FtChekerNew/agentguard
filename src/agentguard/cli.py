@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from agentguard import __version__
+from agentguard.fixer import fix_path
 from agentguard.models import ScanConfig, Severity
 from agentguard.reporters import format_json, format_markdown, format_sarif, format_terminal
 from agentguard.rules import ALL_RULES
@@ -107,6 +108,42 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Disable ANSI colors in terminal output.",
     )
+    scan_cmd.add_argument(
+        "--rules-file",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Path to a custom JSON rule pack file.",
+    )
+
+    # `agentguard fix`
+    fix_cmd = subparsers.add_parser(
+        "fix",
+        help="Strip invisible stealth Unicode characters from agent & MCP files.",
+    )
+    fix_cmd.add_argument(
+        "path",
+        nargs="?",
+        default=".",
+        help="File or directory to sanitize (default: current directory).",
+    )
+    fix_cmd.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report files that would be modified without writing changes.",
+    )
+    fix_cmd.add_argument(
+        "--all-files",
+        action="store_true",
+        help="Sanitize all text/config files instead of only known AI agent/MCP files.",
+    )
+    fix_cmd.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help="Exclude files/directories matching glob pattern (repeatable).",
+    )
 
     # `agentguard rules`
     rules_cmd = subparsers.add_parser(
@@ -148,6 +185,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         ignore_rules={r.strip().upper() for r in args.ignore_rule if r.strip()},
         exclude_patterns=list(args.exclude),
         scan_all_files=args.all_files,
+        custom_rules_file=args.rules_file,
     )
     result = scan_path(args.path, config=config)
 
@@ -169,6 +207,30 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     if result.errors and not result.files_scanned:
         return 2
     return 1 if result.should_fail(config.fail_on) else 0
+
+
+def _cmd_fix(args: argparse.Namespace) -> int:
+    result = fix_path(
+        args.path,
+        dry_run=args.dry_run,
+        scan_all_files=args.all_files,
+        exclude_patterns=list(args.exclude),
+    )
+    if result.errors:
+        for err in result.errors:
+            print(f"Error: {err}", file=sys.stderr)
+        if not result.files_checked:
+            return 2
+
+    mode_label = "Would sanitize" if result.dry_run else "Sanitized"
+    print(f"AgentGuard fix — checked {result.files_checked} file(s)")
+    if not result.fixed:
+        print("No stealth Unicode characters found.")
+        return 0
+
+    for entry in result.fixed:
+        print(f"  {mode_label} {entry.file_path} (removed {entry.removed_chars} char(s))")
+    return 0
 
 
 def _cmd_rules(args: argparse.Namespace) -> int:
@@ -205,6 +267,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "scan":
         return _cmd_scan(args)
+    if args.command == "fix":
+        return _cmd_fix(args)
     if args.command == "rules":
         return _cmd_rules(args)
     if args.command == "init":

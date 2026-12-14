@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 
@@ -127,6 +128,7 @@ class ScanConfig:
     exclude_patterns: list[str] = field(default_factory=list)
     scan_all_files: bool = False
     max_file_size_bytes: int = 1_048_576  # 1 MiB
+    custom_rules_file: Path | None = None
 
 
 @dataclass
