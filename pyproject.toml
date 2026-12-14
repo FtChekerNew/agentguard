@@ -3,7 +3,7 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "agentguard-cli"
+name = "agentguard-audit"
 version = "0.1.0"
 description = "Zero-dependency security scanner for MCP configs, AI agent skills, and rule files."
 readme = "README.md"

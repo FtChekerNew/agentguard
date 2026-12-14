@@ -91,7 +91,7 @@ Need to audit every text/config file in a repository? Pass `--all-files`.
 ### From PyPI
 
 ```bash
-pip install agentguard-cli
+pip install agentguard-audit
 ```
 
 ### From Source (GitHub)
