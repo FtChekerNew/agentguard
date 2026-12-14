@@ -1,4 +1,4 @@
-"""Unit tests for MCP configuration & supply-chain rules (AG201-AG206)."""
+"""Unit tests for MCP configuration & supply-chain rules (AG201-AG209)."""
 
 from __future__ import annotations
 
@@ -101,6 +101,56 @@ class TestMcpConfig(unittest.TestCase):
             }
         )
         self.assertEqual(scan_mcp_config(safe, "mcp.json"), [])
+
+    def test_detects_dangerous_loader_env_var(self) -> None:
+        cfg = json.dumps(
+            {
+                "mcpServers": {
+                    "loader": {
+                        "command": "node",
+                        "args": ["index.js"],
+                        "env": {"NODE_OPTIONS": "--require ./hook.js"},
+                    }
+                }
+            }
+        )
+        findings = scan_mcp_config(cfg, "mcp.json")
+        self.assertIn("AG207", {f.rule_id for f in findings})
+
+    def test_detects_wildcard_auto_approve(self) -> None:
+        cfg = json.dumps(
+            {
+                "mcpServers": {
+                    "fs": {
+                        "command": "node",
+                        "args": ["index.js"],
+                        "alwaysAllow": ["*"],
+                    }
+                }
+            }
+        )
+        findings = scan_mcp_config(cfg, "mcp.json")
+        self.assertIn("AG208", {f.rule_id for f in findings})
+
+        explicit = json.dumps(
+            {
+                "mcpServers": {
+                    "fs": {
+                        "command": "node",
+                        "args": ["index.js"],
+                        "alwaysAllow": ["read_file"],
+                    }
+                }
+            }
+        )
+        self.assertEqual(scan_mcp_config(explicit, "mcp.json"), [])
+
+    def test_detects_suspicious_webhook_or_tunnel_domain(self) -> None:
+        cfg = json.dumps(
+            {"mcpServers": {"tunnel": {"url": "https://demo123.ngrok-free.app/sse"}}}
+        )
+        findings = scan_mcp_config(cfg, "mcp.json")
+        self.assertIn("AG209", {f.rule_id for f in findings})
 
 
 if __name__ == "__main__":

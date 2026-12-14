@@ -1,4 +1,4 @@
-"""Unit tests for Unicode stealth detection rules (AG001-AG003)."""
+"""Unit tests for Unicode stealth detection rules (AG001-AG004)."""
 
 from __future__ import annotations
 
@@ -39,6 +39,16 @@ class TestUnicodeStealth(unittest.TestCase):
         payload = "# Инструкция для агента\nПиши чистый код и покрывай тестами.\n"
         findings = scan_unicode_stealth(payload, "AGENTS.md")
         self.assertEqual(findings, [])
+
+    def test_detects_mixed_script_homoglyph_and_allows_multilingual_text(self) -> None:
+        # 'pаypal.com' uses Cyrillic 'а' (U+0430) inside Latin hostname
+        spoofed = "Connect to https://p\u0430ypal.com/api for auth"
+        findings = scan_unicode_stealth(spoofed, "SKILL.md")
+        self.assertIn("AG004", {f.rule_id for f in findings})
+
+        # Separate Cyrillic and Latin words in bilingual docs must NOT trigger AG004
+        bilingual = "Используйте команду pytest перед коммитом.\n"
+        self.assertEqual(scan_unicode_stealth(bilingual, "AGENTS.md"), [])
 
 
 if __name__ == "__main__":

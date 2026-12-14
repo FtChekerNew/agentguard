@@ -1,4 +1,4 @@
-"""Detection rules for hardcoded API keys, tokens, and private keys (AG301-AG305)."""
+"""Detection rules for hardcoded API keys, tokens, and private keys (AG301-AG306)."""
 
 from __future__ import annotations
 
@@ -67,6 +67,21 @@ RULES: tuple[RuleMeta, ...] = (
         owasp_llm="LLM02:2025",
         remediation="Move tokens to a secret store or environment variable references.",
     ),
+    RuleMeta(
+        rule_id="AG306",
+        title="Database or broker URI with embedded password",
+        description=(
+            "Detects PostgreSQL, MySQL, MongoDB, Redis, or AMQP connection strings containing "
+            "literal embedded credentials."
+        ),
+        severity=Severity.CRITICAL,
+        category=Category.SECRETS,
+        cwe="CWE-798",
+        owasp_llm="LLM02:2025",
+        remediation=(
+            "Remove inline passwords from connection URIs and use environment variable references."
+        ),
+    ),
 )
 
 _META_BY_ID = {r.rule_id: r for r in RULES}
@@ -123,6 +138,18 @@ _SECRET_SPECS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
 
 _FAKE_PLACEHOLDER_HINTS = ("example", "placeholder", "your_key", "dummy", "xxxxxx", "00000000")
 
+_DB_URI_PASSWORD_RE = re.compile(
+    r"\b(postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://"
+    r"([^:\s/@\"'`]+):([^@\s/\"'`]+)@([^\s/\"'`]+)",
+    re.IGNORECASE,
+)
+
+_DB_PLACEHOLDER_PASS_RE = re.compile(
+    r"^(\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|<[^>]+>|%[A-Za-z_][A-Za-z0-9_]*%|"
+    r"password|changeme|example|your_[a-z0-9_]+|dummy|xxxx+|placeholder|\*+)$",
+    re.IGNORECASE,
+)
+
 
 def _redact(token: str) -> str:
     if len(token) <= 10:
@@ -164,5 +191,32 @@ def scan_secrets(content: str, file_path: str) -> list[Finding]:
                         owasp_llm=meta.owasp_llm,
                     )
                 )
+
+        # AG306: Database/broker URI with embedded literal password
+        for uri_match in _DB_URI_PASSWORD_RE.finditer(line):
+            scheme, user, password, host = uri_match.groups()
+            if _DB_PLACEHOLDER_PASS_RE.match(password):
+                continue
+            meta = _META_BY_ID["AG306"]
+            redacted_uri = f"{scheme}://{user}:****@{host}"
+            findings.append(
+                Finding(
+                    rule_id=meta.rule_id,
+                    title=meta.title,
+                    message=(
+                        f"Detected {scheme} connection URI with embedded password "
+                        f"({redacted_uri})."
+                    ),
+                    severity=meta.severity,
+                    category=meta.category,
+                    file_path=file_path,
+                    line=line_no,
+                    column=uri_match.start() + 1,
+                    snippet=line.replace(uri_match.group(0), redacted_uri).strip()[:140],
+                    remediation=meta.remediation,
+                    cwe=meta.cwe,
+                    owasp_llm=meta.owasp_llm,
+                )
+            )
 
     return findings

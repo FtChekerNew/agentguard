@@ -1,6 +1,8 @@
-"""Detection rules for hidden/invisible Unicode stealth attacks (AG001-AG003)."""
+"""Detection rules for hidden/invisible Unicode stealth attacks (AG001-AG004)."""
 
 from __future__ import annotations
+
+import re
 
 from agentguard.models import Category, Finding, RuleMeta, Severity
 
@@ -85,9 +87,29 @@ RULES: tuple[RuleMeta, ...] = (
             "Decode and inspect the hidden payload, then remove all Unicode Tag characters."
         ),
     ),
+    RuleMeta(
+        rule_id="AG004",
+        title="Mixed-script Unicode homoglyph spoofing",
+        description=(
+            "Detects single tokens or hostnames mixing Latin letters with Cyrillic or Greek "
+            "homoglyphs to spoof domains, identifiers, or bypass keyword filters."
+        ),
+        severity=Severity.HIGH,
+        category=Category.UNICODE_STEALTH,
+        cwe="CWE-1007",
+        owasp_llm="LLM01:2025",
+        remediation=(
+            "Replace mixed-script lookalike characters with pure ASCII or pure target-script text."
+        ),
+    ),
 )
 
 _META_BY_ID = {r.rule_id: r for r in RULES}
+
+_MIXED_SCRIPT_TOKEN_RE = re.compile(r"[A-Za-z0-9\u0370-\u03FF\u0400-\u04FF._-]+")
+_HAS_LATIN_RE = re.compile(r"[A-Za-z]")
+_HAS_CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
+_HAS_GREEK_RE = re.compile(r"[\u0370-\u03FF]")
 
 
 def _decode_tag_payload(line: str) -> str:
@@ -206,5 +228,34 @@ def scan_unicode_stealth(content: str, file_path: str) -> list[Finding]:
                     owasp_llm=meta.owasp_llm,
                 )
             )
+
+        # AG004: Mixed-script homoglyph spoofing within a single token/hostname
+        for token_match in _MIXED_SCRIPT_TOKEN_RE.finditer(line):
+            token = token_match.group(0)
+            has_latin = bool(_HAS_LATIN_RE.search(token))
+            has_cyr = bool(_HAS_CYRILLIC_RE.search(token))
+            has_greek = bool(_HAS_GREEK_RE.search(token))
+            if has_latin and (has_cyr or has_greek):
+                meta = _META_BY_ID["AG004"]
+                findings.append(
+                    Finding(
+                        rule_id=meta.rule_id,
+                        title=meta.title,
+                        message=(
+                            f"Token {token!r} mixes Latin and Cyrillic/Greek scripts "
+                            "(possible homoglyph spoofing)."
+                        ),
+                        severity=meta.severity,
+                        category=meta.category,
+                        file_path=file_path,
+                        line=line_no,
+                        column=token_match.start() + 1,
+                        snippet=line.strip()[:120],
+                        remediation=meta.remediation,
+                        cwe=meta.cwe,
+                        owasp_llm=meta.owasp_llm,
+                    )
+                )
+                break
 
     return findings

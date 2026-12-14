@@ -190,6 +190,13 @@ def discover_files(
         )
         for filename in sorted(filenames):
             file_path = Path(dirpath) / filename
+            if file_path.is_symlink():
+                try:
+                    resolved_target = file_path.resolve(strict=True)
+                except OSError:
+                    continue
+                if not resolved_target.is_relative_to(resolved):
+                    continue
             if _matches_exclude(file_path, resolved, combined_excludes):
                 continue
             if scan_all_files:

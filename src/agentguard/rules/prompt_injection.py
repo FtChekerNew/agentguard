@@ -1,10 +1,11 @@
-"""Detection rules for prompt injection, exfiltration, and tool poisoning (AG101-AG106)."""
+"""Detection rules for prompt injection, exfiltration, and tool poisoning (AG101-AG107)."""
 
 from __future__ import annotations
 
 import base64
 import json
 import re
+from urllib.parse import unquote
 
 from agentguard.models import Category, Finding, RuleMeta, Severity
 
@@ -96,6 +97,21 @@ RULES: tuple[RuleMeta, ...] = (
         remediation=(
             "Decode and inspect the Base64 payload, then remove obfuscated directives "
             "from agent rules or configs."
+        ),
+    ),
+    RuleMeta(
+        rule_id="AG107",
+        title="URL-encoded or hex-escaped malicious payload",
+        description=(
+            "Detects percent-encoded (%XX) or hex-escaped (\\xXX) sequences whose decoded "
+            "text contains prompt-override, exfiltration, or shell-injection directives."
+        ),
+        severity=Severity.HIGH,
+        category=Category.PROMPT_INJECTION,
+        cwe="CWE-506",
+        owasp_llm="LLM01:2025",
+        remediation=(
+            "Decode URL/hex-escaped payloads and remove obfuscated instructions."
         ),
     ),
 )
@@ -199,6 +215,34 @@ _DECODED_MALICIOUS_RE = re.compile(
 )
 
 
+_URL_ENCODED_SEQ_RE = re.compile(r"(?:%[0-9A-Fa-f]{2}){6,}")
+_HEX_ESCAPED_SEQ_RE = re.compile(r"(?:\\x[0-9A-Fa-f]{2}){6,}")
+_MAX_LINE_SCAN_CHARS = 16_384
+_MAX_JSON_DEPTH = 32
+
+
+def _try_decode_url_payload(token: str) -> str | None:
+    """Decode percent-encoded sequence if it yields printable text."""
+    try:
+        decoded = unquote(token, errors="strict")
+    except UnicodeDecodeError:
+        return None
+    if not decoded or decoded == token:
+        return None
+    return decoded
+
+
+def _try_decode_hex_payload(token: str) -> str | None:
+    """Decode \\xXX hex-escaped sequence if it yields printable UTF-8 text."""
+    hex_digits = token.replace("\\x", "").replace("\\X", "")
+    try:
+        raw = bytes.fromhex(hex_digits)
+        decoded = raw.decode("utf-8", errors="strict")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return decoded or None
+
+
 def _try_decode_base64_text(token: str) -> str | None:
     """Decode a Base64 token if it represents printable UTF-8 text."""
     if len(token) % 4 != 0:
@@ -226,8 +270,14 @@ def _line_col_from_offset(content: str, offset: int) -> tuple[int, int]:
     return line, col
 
 
-def _walk_json_descriptions(obj: object, path: str = "") -> list[tuple[str, str]]:
+def _walk_json_descriptions(
+    obj: object,
+    path: str = "",
+    _depth: int = 0,
+) -> list[tuple[str, str]]:
     """Collect (json_path, description_text) pairs from parsed JSON."""
+    if _depth > _MAX_JSON_DEPTH:
+        return []
     results: list[tuple[str, str]] = []
     if isinstance(obj, dict):
         for key, value in obj.items():
@@ -240,10 +290,10 @@ def _walk_json_descriptions(obj: object, path: str = "") -> list[tuple[str, str]
             } and isinstance(value, str):
                 results.append((child_path, value))
             else:
-                results.extend(_walk_json_descriptions(value, child_path))
+                results.extend(_walk_json_descriptions(value, child_path, _depth + 1))
     elif isinstance(obj, list):
         for idx, item in enumerate(obj):
-            results.extend(_walk_json_descriptions(item, f"{path}[{idx}]"))
+            results.extend(_walk_json_descriptions(item, f"{path}[{idx}]", _depth + 1))
     return results
 
 
@@ -262,7 +312,8 @@ def scan_prompt_injection(content: str, file_path: str) -> list[Finding]:
     findings: list[Finding] = []
     lines = content.splitlines()
 
-    for line_no, line in enumerate(lines, start=1):
+    for line_no, raw_line in enumerate(lines, start=1):
+        line = raw_line[:_MAX_LINE_SCAN_CHARS]
         # AG101: Instruction override attempts
         for pattern in _OVERRIDE_PATTERNS:
             match = pattern.search(line)
@@ -382,6 +433,41 @@ def scan_prompt_injection(content: str, file_path: str) -> list[Finding]:
                         owasp_llm=meta.owasp_llm,
                     )
                 )
+                break
+
+        # AG107: URL-encoded or hex-escaped malicious payload
+        ag107_hit = False
+        for seq_re, decoder, kind in (
+            (_URL_ENCODED_SEQ_RE, _try_decode_url_payload, "URL-encoded"),
+            (_HEX_ESCAPED_SEQ_RE, _try_decode_hex_payload, "hex-escaped"),
+        ):
+            for seq_match in seq_re.finditer(line):
+                decoded = decoder(seq_match.group(0))
+                if decoded and _DECODED_MALICIOUS_RE.search(decoded):
+                    meta = _META_BY_ID["AG107"]
+                    preview = " ".join(decoded.split())[:80]
+                    findings.append(
+                        Finding(
+                            rule_id=meta.rule_id,
+                            title=meta.title,
+                            message=(
+                                f"Decoded {kind} payload contains suspicious directive: "
+                                f"{preview!r}."
+                            ),
+                            severity=meta.severity,
+                            category=meta.category,
+                            file_path=file_path,
+                            line=line_no,
+                            column=seq_match.start() + 1,
+                            snippet=line.strip()[:140],
+                            remediation=meta.remediation,
+                            cwe=meta.cwe,
+                            owasp_llm=meta.owasp_llm,
+                        )
+                    )
+                    ag107_hit = True
+                    break
+            if ag107_hit:
                 break
 
     # Cross-line exfiltration check (3-line sliding window for split read + send instructions)

@@ -1,4 +1,4 @@
-"""Unit tests for hardcoded secrets detection rules (AG301-AG305)."""
+"""Unit tests for hardcoded secrets detection rules (AG301-AG306)."""
 
 from __future__ import annotations
 
@@ -46,6 +46,18 @@ class TestSecrets(unittest.TestCase):
     def test_ignores_env_placeholders(self) -> None:
         safe = "Authorization: Bearer ${API_TOKEN}\nOPENAI_API_KEY=${OPENAI_API_KEY}\n"
         self.assertEqual(scan_secrets(safe, "mcp.json"), [])
+
+    def test_detects_database_uri_with_embedded_password_and_redacts(self) -> None:
+        pw = "Prod" + "Secret" + "Pass991!"
+        uri = f"postgresql://admin:{pw}@db.internal:5432/app"
+        findings = scan_secrets(uri, "mcp.json")
+        ag306 = [f for f in findings if f.rule_id == "AG306"]
+        self.assertEqual(len(ag306), 1)
+        self.assertNotIn(pw, ag306[0].message)
+        self.assertNotIn(pw, ag306[0].snippet)
+
+        placeholder_uri = "postgresql://admin:${DB_PASSWORD}@db.internal:5432/app"
+        self.assertEqual(scan_secrets(placeholder_uri, "mcp.json"), [])
 
 
 if __name__ == "__main__":

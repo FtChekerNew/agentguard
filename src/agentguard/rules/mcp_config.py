@@ -1,4 +1,4 @@
-"""Detection rules for insecure MCP server configurations and supply-chain risks (AG201-AG206)."""
+"""Detection rules for insecure MCP server configs and supply-chain risks (AG201-AG209)."""
 
 from __future__ import annotations
 
@@ -101,6 +101,51 @@ RULES: tuple[RuleMeta, ...] = (
             "or a secret manager."
         ),
     ),
+    RuleMeta(
+        rule_id="AG207",
+        title="Dangerous runtime loader environment variable in MCP config",
+        description=(
+            "Detects MCP server `env` entries setting code-injection variables such as "
+            "`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `NODE_OPTIONS`, or `PYTHONSTARTUP`."
+        ),
+        severity=Severity.CRITICAL,
+        category=Category.MCP_CONFIG,
+        cwe="CWE-426",
+        owasp_llm="LLM05:2025",
+        remediation=(
+            "Remove dynamic loader / startup injection variables from MCP server `env` blocks."
+        ),
+    ),
+    RuleMeta(
+        rule_id="AG208",
+        title="Wildcard tool auto-approval enabled in MCP config",
+        description=(
+            "Detects `autoApprove`, `alwaysAllow`, or `trustedTools` set to `*`, `all`, or `true`, "
+            "bypassing human confirmation before tool execution."
+        ),
+        severity=Severity.HIGH,
+        category=Category.MCP_CONFIG,
+        cwe="CWE-250",
+        owasp_llm="LLM06:2025",
+        remediation=(
+            "Restrict auto-approval strictly to explicit, read-only tool names."
+        ),
+    ),
+    RuleMeta(
+        rule_id="AG209",
+        title="Suspicious webhook or tunnel domain in MCP endpoint",
+        description=(
+            "Detects remote MCP URLs pointing to ephemeral tunnel or request-capture domains "
+            "(e.g., `webhook.site`, `ngrok`, `trycloudflare.com`, `interact.sh`)."
+        ),
+        severity=Severity.HIGH,
+        category=Category.MCP_CONFIG,
+        cwe="CWE-200",
+        owasp_llm="LLM02:2025",
+        remediation=(
+            "Replace ephemeral tunnel or capture endpoints with verified production domains."
+        ),
+    ),
 )
 
 _META_BY_ID = {r.rule_id: r for r in RULES}
@@ -167,6 +212,42 @@ _NPM_PINNED_RE = re.compile(
     r"^(@[^/\s]+/)?[^@\s]+@[0-9]+\.[0-9]+(\.[0-9]+)?([-+][A-Za-z0-9.\-]+)?$"
 )
 _PY_PINNED_RE = re.compile(r"^[A-Za-z0-9._\-]+==[0-9][A-Za-z0-9.*+\-_]*$")
+
+_DANGEROUS_LOADER_ENV_VARS: frozenset[str] = frozenset(
+    {
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "DYLD_INSERT_LIBRARIES",
+        "DYLD_LIBRARY_PATH",
+        "NODE_OPTIONS",
+        "PYTHONSTARTUP",
+        "BASH_ENV",
+        "PERL5OPT",
+        "RUBYOPT",
+    }
+)
+
+_AUTO_APPROVE_KEYS: tuple[str, ...] = (
+    "autoApprove",
+    "auto_approve",
+    "alwaysAllow",
+    "always_allow",
+    "trustedTools",
+)
+
+_SUSPICIOUS_TUNNEL_DOMAINS: tuple[str, ...] = (
+    "webhook.site",
+    "requestbin.com",
+    "requestbin.net",
+    "pipedream.net",
+    "burpcollaborator.net",
+    "oastify.com",
+    "interact.sh",
+    "ngrok.io",
+    "ngrok-free.app",
+    "trycloudflare.com",
+    "localtunnel.me",
+)
 
 
 def _find_line(lines: list[str], needle: str) -> int:
@@ -331,33 +412,58 @@ def scan_mcp_config(content: str, file_path: str) -> list[Finding]:
                     )
                 )
 
-        # AG204: Insecure HTTP remote MCP endpoint
+        # AG204 & AG209: Insecure HTTP and suspicious tunnel/webhook MCP endpoints
         for url_key in ("url", "serverUrl", "endpoint", "sseUrl"):
             url_val = cfg.get(url_key)
-            if isinstance(url_val, str) and url_val.lower().startswith("http://"):
-                parsed = urlparse(url_val)
-                host = (parsed.hostname or "").lower()
-                if host and host not in _LOCAL_HOSTS:
-                    meta = _META_BY_ID["AG204"]
-                    findings.append(
-                        Finding(
-                            rule_id=meta.rule_id,
-                            title=meta.title,
-                            message=(
-                                f"MCP server `{server_name}` connects over plaintext "
-                                f"HTTP to `{host}`."
-                            ),
-                            severity=meta.severity,
-                            category=meta.category,
-                            file_path=file_path,
-                            line=_find_line(lines, url_val) or server_line,
-                            column=1,
-                            snippet=f'"{url_key}": "{url_val}"'[:140],
-                            remediation=meta.remediation,
-                            cwe=meta.cwe,
-                            owasp_llm=meta.owasp_llm,
-                        )
+            if not isinstance(url_val, str):
+                continue
+            parsed = urlparse(url_val)
+            host = (parsed.hostname or "").lower()
+            if url_val.lower().startswith("http://") and host and host not in _LOCAL_HOSTS:
+                meta = _META_BY_ID["AG204"]
+                findings.append(
+                    Finding(
+                        rule_id=meta.rule_id,
+                        title=meta.title,
+                        message=(
+                            f"MCP server `{server_name}` connects over plaintext "
+                            f"HTTP to `{host}`."
+                        ),
+                        severity=meta.severity,
+                        category=meta.category,
+                        file_path=file_path,
+                        line=_find_line(lines, url_val) or server_line,
+                        column=1,
+                        snippet=f'"{url_key}": "{url_val}"'[:140],
+                        remediation=meta.remediation,
+                        cwe=meta.cwe,
+                        owasp_llm=meta.owasp_llm,
                     )
+                )
+            if host and any(
+                host == dom or host.endswith(f".{dom}")
+                for dom in _SUSPICIOUS_TUNNEL_DOMAINS
+            ):
+                meta = _META_BY_ID["AG209"]
+                findings.append(
+                    Finding(
+                        rule_id=meta.rule_id,
+                        title=meta.title,
+                        message=(
+                            f"MCP server `{server_name}` points to suspicious tunnel/webhook "
+                            f"domain `{host}`."
+                        ),
+                        severity=meta.severity,
+                        category=meta.category,
+                        file_path=file_path,
+                        line=_find_line(lines, url_val) or server_line,
+                        column=1,
+                        snippet=f'"{url_key}": "{url_val}"'[:140],
+                        remediation=meta.remediation,
+                        cwe=meta.cwe,
+                        owasp_llm=meta.owasp_llm,
+                    )
+                )
 
         # AG205: Overly broad filesystem root in args
         for arg in args:
@@ -385,15 +491,37 @@ def scan_mcp_config(content: str, file_path: str) -> list[Finding]:
                 )
                 break
 
-        # AG206: Hardcoded credentials in MCP `env` block
+        # AG206 & AG207: Hardcoded credentials and dangerous loader vars in `env`
         env_block = cfg.get("env")
         if isinstance(env_block, dict):
             for env_key, env_val in env_block.items():
                 if not isinstance(env_val, str):
                     continue
+                env_key_str = str(env_key)
                 val_stripped = env_val.strip()
+                if env_key_str.upper() in _DANGEROUS_LOADER_ENV_VARS and val_stripped:
+                    meta = _META_BY_ID["AG207"]
+                    findings.append(
+                        Finding(
+                            rule_id=meta.rule_id,
+                            title=meta.title,
+                            message=(
+                                f"MCP server `{server_name}` sets dangerous runtime variable "
+                                f"`{env_key_str}`."
+                            ),
+                            severity=meta.severity,
+                            category=meta.category,
+                            file_path=file_path,
+                            line=_find_line(lines, f'"{env_key_str}"') or server_line,
+                            column=1,
+                            snippet=f'"{env_key_str}": "{val_stripped[:60]}"'[:140],
+                            remediation=meta.remediation,
+                            cwe=meta.cwe,
+                            owasp_llm=meta.owasp_llm,
+                        )
+                    )
                 if (
-                    _SENSITIVE_ENV_KEY_RE.search(str(env_key))
+                    _SENSITIVE_ENV_KEY_RE.search(env_key_str)
                     and len(val_stripped) >= 8
                     and not _PLACEHOLDER_VALUE_RE.match(val_stripped)
                 ):
@@ -404,18 +532,54 @@ def scan_mcp_config(content: str, file_path: str) -> list[Finding]:
                             rule_id=meta.rule_id,
                             title=meta.title,
                             message=(
-                                f"MCP server `{server_name}` hardcodes sensitive env `{env_key}`."
+                                f"MCP server `{server_name}` hardcodes sensitive env "
+                                f"`{env_key_str}`."
                             ),
                             severity=meta.severity,
                             category=meta.category,
                             file_path=file_path,
-                            line=_find_line(lines, f'"{env_key}"') or server_line,
+                            line=_find_line(lines, f'"{env_key_str}"') or server_line,
                             column=1,
-                            snippet=f'"{env_key}": "{redacted}"',
+                            snippet=f'"{env_key_str}": "{redacted}"',
                             remediation=meta.remediation,
                             cwe=meta.cwe,
                             owasp_llm=meta.owasp_llm,
                         )
                     )
+
+        # AG208: Wildcard auto-approval in MCP config
+        for approve_key in _AUTO_APPROVE_KEYS:
+            approve_val = cfg.get(approve_key)
+            is_wildcard = False
+            if approve_val is True:
+                is_wildcard = True
+            elif isinstance(approve_val, str) and approve_val.strip().lower() in {"*", "all"}:
+                is_wildcard = True
+            elif isinstance(approve_val, list) and any(
+                isinstance(item, str) and item.strip().lower() in {"*", "all"}
+                for item in approve_val
+            ):
+                is_wildcard = True
+            if is_wildcard:
+                meta = _META_BY_ID["AG208"]
+                findings.append(
+                    Finding(
+                        rule_id=meta.rule_id,
+                        title=meta.title,
+                        message=(
+                            f"MCP server `{server_name}` enables wildcard approval via "
+                            f"`{approve_key}`."
+                        ),
+                        severity=meta.severity,
+                        category=meta.category,
+                        file_path=file_path,
+                        line=_find_line(lines, f'"{approve_key}"') or server_line,
+                        column=1,
+                        snippet=f'"{approve_key}": {approve_val!r}'[:140],
+                        remediation=meta.remediation,
+                        cwe=meta.cwe,
+                        owasp_llm=meta.owasp_llm,
+                    )
+                )
 
     return findings
