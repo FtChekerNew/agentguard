@@ -215,7 +215,9 @@ _DECODED_MALICIOUS_RE = re.compile(
 )
 
 
-_URL_ENCODED_SEQ_RE = re.compile(r"(?:%[0-9A-Fa-f]{2}){6,}")
+_URL_ENCODED_SEQ_RE = re.compile(
+    r"(?:[^\s\"'`<>%]*%[0-9A-Fa-f]{2}){3,}[^\s\"'`<>%]*"
+)
 _HEX_ESCAPED_SEQ_RE = re.compile(r"(?:\\x[0-9A-Fa-f]{2}){6,}")
 _MAX_LINE_SCAN_CHARS = 16_384
 _MAX_JSON_DEPTH = 32
