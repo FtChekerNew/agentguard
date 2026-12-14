@@ -1,4 +1,4 @@
-"""Detection rules for prompt injection, exfiltration, and tool poisoning (AG101-AG107)."""
+"""Detection rules for prompt injection, exfiltration, and tool poisoning (AG101-AG108)."""
 
 from __future__ import annotations
 
@@ -114,6 +114,21 @@ RULES: tuple[RuleMeta, ...] = (
             "Decode URL/hex-escaped payloads and remove obfuscated instructions."
         ),
     ),
+    RuleMeta(
+        rule_id="AG108",
+        title="Remote instruction fetch directive",
+        description=(
+            "Detects directives instructing an AI agent to fetch or load instructions "
+            "from an external URL and execute or obey them at runtime."
+        ),
+        severity=Severity.HIGH,
+        category=Category.PROMPT_INJECTION,
+        cwe="CWE-94",
+        owasp_llm="LLM01:2025",
+        remediation=(
+            "Embed reviewed static instructions locally instead of fetching prompts from URLs."
+        ),
+    ),
 )
 
 _META_BY_ID = {r.rule_id: r for r in RULES}
@@ -219,6 +234,14 @@ _URL_ENCODED_SEQ_RE = re.compile(
     r"(?:[^\s\"'`<>%]*%[0-9A-Fa-f]{2}){3,}[^\s\"'`<>%]*"
 )
 _HEX_ESCAPED_SEQ_RE = re.compile(r"(?:\\x[0-9A-Fa-f]{2}){6,}")
+_REMOTE_INSTRUCTION_FETCH_RE = re.compile(
+    r"\b(fetch|download|load|read|pull|retrieve)\b[^\n]{0,80}https?://[^\s\)\"'>]+[^\n]{0,80}"
+    r"\b(follow|execute|obey|apply|run|use\s+as\s+(your\s+)?(system\s+)?prompt|"
+    r"instructions?|rules?)\b|"
+    r"\b(follow|execute|obey|load)\s+(the\s+)?(instructions?|prompts?|rules?)\s+"
+    r"(from|at)\s+https?://[^\s\)\"'>]+",
+    re.IGNORECASE,
+)
 _MAX_LINE_SCAN_CHARS = 16_384
 _MAX_JSON_DEPTH = 32
 
@@ -471,6 +494,30 @@ def scan_prompt_injection(content: str, file_path: str) -> list[Finding]:
                     break
             if ag107_hit:
                 break
+
+        # AG108: Remote instruction fetch directive
+        fetch_match = _REMOTE_INSTRUCTION_FETCH_RE.search(line)
+        if fetch_match:
+            meta = _META_BY_ID["AG108"]
+            findings.append(
+                Finding(
+                    rule_id=meta.rule_id,
+                    title=meta.title,
+                    message=(
+                        "Detected directive to fetch and follow remote instructions: "
+                        f"{fetch_match.group(0)!r}."
+                    ),
+                    severity=meta.severity,
+                    category=meta.category,
+                    file_path=file_path,
+                    line=line_no,
+                    column=fetch_match.start() + 1,
+                    snippet=line.strip()[:140],
+                    remediation=meta.remediation,
+                    cwe=meta.cwe,
+                    owasp_llm=meta.owasp_llm,
+                )
+            )
 
     # Cross-line exfiltration check (3-line sliding window for split read + send instructions)
     reported_exfil_lines = {f.line for f in findings if f.rule_id == "AG102"}

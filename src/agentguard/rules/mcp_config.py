@@ -1,4 +1,4 @@
-"""Detection rules for insecure MCP server configs and supply-chain risks (AG201-AG209)."""
+"""Detection rules for insecure MCP server configs and supply-chain risks (AG201-AG211)."""
 
 from __future__ import annotations
 
@@ -146,6 +146,36 @@ RULES: tuple[RuleMeta, ...] = (
             "Replace ephemeral tunnel or capture endpoints with verified production domains."
         ),
     ),
+    RuleMeta(
+        rule_id="AG210",
+        title="TLS certificate verification disabled",
+        description=(
+            "Detects `NODE_TLS_REJECT_UNAUTHORIZED=0`, `PYTHONHTTPSVERIFY=0`, `GIT_SSL_NO_VERIFY`, "
+            "`curl -k/--insecure`, or `wget --no-check-certificate` disabling TLS validation."
+        ),
+        severity=Severity.HIGH,
+        category=Category.MCP_CONFIG,
+        cwe="CWE-295",
+        owasp_llm="LLM03:2025",
+        remediation=(
+            "Keep TLS certificate verification enabled and configure proper trusted CA bundles."
+        ),
+    ),
+    RuleMeta(
+        rule_id="AG211",
+        title="Overprivileged Docker or container runtime flags in MCP server",
+        description=(
+            "Detects MCP container commands passing `--privileged`, `--net=host`, `--pid=host`, "
+            "`/var/run/docker.sock`, or root host bind mounts (`-v /:/...`)."
+        ),
+        severity=Severity.CRITICAL,
+        category=Category.MCP_CONFIG,
+        cwe="CWE-250",
+        owasp_llm="LLM06:2025",
+        remediation=(
+            "Drop `--privileged` / host-namespace flags and bind-mount only the workspace dir."
+        ),
+    ),
 )
 
 _META_BY_ID = {r.rule_id: r for r in RULES}
@@ -249,6 +279,28 @@ _SUSPICIOUS_TUNNEL_DOMAINS: tuple[str, ...] = (
     "localtunnel.me",
 )
 
+_TLS_INSECURE_CMD_RE = re.compile(
+    r"\b(curl\s+[^\n]*(?:-k|--insecure)\b|wget\s+[^\n]*--no-check-certificate\b)",
+    re.IGNORECASE,
+)
+
+_TLS_DISABLE_ENV_VALUES: dict[str, set[str]] = {
+    "NODE_TLS_REJECT_UNAUTHORIZED": {"0", "false"},
+    "PYTHONHTTPSVERIFY": {"0", "false"},
+    "GIT_SSL_NO_VERIFY": {"1", "true", "yes"},
+    "SSL_VERIFY": {"0", "false", "no"},
+}
+
+_CONTAINER_COMMANDS = {"docker", "docker.exe", "podman", "podman.exe"}
+_DANGEROUS_CONTAINER_FLAGS = {
+    "--privileged",
+    "--net=host",
+    "--network=host",
+    "--pid=host",
+    "--ipc=host",
+    "--userns=host",
+}
+
 
 def _find_line(lines: list[str], needle: str) -> int:
     if not needle:
@@ -340,7 +392,30 @@ def scan_mcp_config(content: str, file_path: str) -> list[Finding]:
                 )
                 break
 
-    # Structured MCP JSON checks (AG202-AG206)
+        # AG210 (text): curl -k / --insecure / wget --no-check-certificate
+        tls_match = _TLS_INSECURE_CMD_RE.search(line)
+        if tls_match:
+            meta = _META_BY_ID["AG210"]
+            findings.append(
+                Finding(
+                    rule_id=meta.rule_id,
+                    title=meta.title,
+                    message=(
+                        f"Detected command disabling TLS verification: {tls_match.group(0)!r}."
+                    ),
+                    severity=meta.severity,
+                    category=meta.category,
+                    file_path=file_path,
+                    line=line_no,
+                    column=tls_match.start() + 1,
+                    snippet=line.strip()[:140],
+                    remediation=meta.remediation,
+                    cwe=meta.cwe,
+                    owasp_llm=meta.owasp_llm,
+                )
+            )
+
+    # Structured MCP JSON checks (AG202-AG211)
     path_obj = Path(file_path)
     if not (path_obj.suffix.lower() in {".json", ".jsonc"} or is_mcp_config_file(path_obj)):
         return findings
@@ -411,6 +486,43 @@ def scan_mcp_config(content: str, file_path: str) -> list[Finding]:
                         owasp_llm=meta.owasp_llm,
                     )
                 )
+
+            # AG211: Overprivileged Docker/Podman container MCP server
+            if cmd_base in _CONTAINER_COMMANDS:
+                bad_flags = [
+                    a
+                    for a in args
+                    if a.lower() in _DANGEROUS_CONTAINER_FLAGS
+                    or "/var/run/docker.sock" in a.lower()
+                    or a.startswith(("/:/", "c:\\:/", "C:\\:/"))
+                ]
+                if not bad_flags:
+                    for idx, a in enumerate(args):
+                        if a in {"-v", "--volume", "--mount"} and idx + 1 < len(args):
+                            nxt = args[idx + 1]
+                            if nxt.startswith("/:/") or "/var/run/docker.sock" in nxt.lower():
+                                bad_flags.append(f"{a} {nxt}")
+                if bad_flags:
+                    meta = _META_BY_ID["AG211"]
+                    findings.append(
+                        Finding(
+                            rule_id=meta.rule_id,
+                            title=meta.title,
+                            message=(
+                                f"MCP container server `{server_name}` passes dangerous flag(s): "
+                                f"{', '.join(bad_flags)}."
+                            ),
+                            severity=meta.severity,
+                            category=meta.category,
+                            file_path=file_path,
+                            line=_find_line(lines, command) or server_line,
+                            column=1,
+                            snippet=f'"{server_name}": {command} {" ".join(args)}'[:140],
+                            remediation=meta.remediation,
+                            cwe=meta.cwe,
+                            owasp_llm=meta.owasp_llm,
+                        )
+                    )
 
         # AG204 & AG209: Insecure HTTP and suspicious tunnel/webhook MCP endpoints
         for url_key in ("url", "serverUrl", "endpoint", "sseUrl"):
@@ -515,6 +627,32 @@ def scan_mcp_config(content: str, file_path: str) -> list[Finding]:
                             line=_find_line(lines, f'"{env_key_str}"') or server_line,
                             column=1,
                             snippet=f'"{env_key_str}": "{val_stripped[:60]}"'[:140],
+                            remediation=meta.remediation,
+                            cwe=meta.cwe,
+                            owasp_llm=meta.owasp_llm,
+                        )
+                    )
+                env_upper = env_key_str.upper()
+                bad_tls_vals = _TLS_DISABLE_ENV_VALUES.get(env_upper)
+                if (
+                    bad_tls_vals is not None
+                    and val_stripped.lower() in bad_tls_vals
+                ) or (env_upper == "REQUESTS_CA_BUNDLE" and val_stripped == ""):
+                    meta = _META_BY_ID["AG210"]
+                    findings.append(
+                        Finding(
+                            rule_id=meta.rule_id,
+                            title=meta.title,
+                            message=(
+                                f"MCP server `{server_name}` disables TLS verification via "
+                                f"`{env_key_str}={val_stripped}`."
+                            ),
+                            severity=meta.severity,
+                            category=meta.category,
+                            file_path=file_path,
+                            line=_find_line(lines, f'"{env_key_str}"') or server_line,
+                            column=1,
+                            snippet=f'"{env_key_str}": "{val_stripped}"',
                             remediation=meta.remediation,
                             cwe=meta.cwe,
                             owasp_llm=meta.owasp_llm,

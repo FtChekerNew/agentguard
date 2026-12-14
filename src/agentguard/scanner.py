@@ -123,6 +123,9 @@ def scan_path(target: str | Path, config: ScanConfig | None = None) -> ScanResul
         scan_all_files=cfg.scan_all_files,
         exclude_patterns=cfg.exclude_patterns,
     )
+    if cfg.only_files is not None:
+        allowed_resolved = {p.resolve() for p in cfg.only_files}
+        files = [f for f in files if f.resolve() in allowed_resolved]
 
     for file_path in files:
         try:

@@ -130,6 +130,7 @@ class ScanConfig:
     max_file_size_bytes: int = 1_048_576  # 1 MiB
     custom_rules_file: Path | None = None
     baseline_file: Path | None = None
+    only_files: set[Path] | None = None
 
 
 @dataclass

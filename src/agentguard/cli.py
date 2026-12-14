@@ -12,6 +12,7 @@ from agentguard import __version__
 from agentguard.baseline import save_baseline
 from agentguard.config_loader import ConfigError, discover_project_config, load_project_config
 from agentguard.fixer import fix_path
+from agentguard.git_diff import GitDiffError, get_changed_files
 from agentguard.models import ScanConfig, Severity
 from agentguard.reporters import (
     format_html,
@@ -144,11 +145,23 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="Write current scan findings to a baseline JSON file.",
     )
+    scan_cmd.add_argument(
+        "--staged",
+        action="store_true",
+        help="Scan only git-staged files under target directory.",
+    )
+    scan_cmd.add_argument(
+        "--diff",
+        type=str,
+        default=None,
+        metavar="BASE",
+        help="Scan only files changed relative to git ref BASE (e.g. origin/main).",
+    )
 
     # `agentguard fix`
     fix_cmd = subparsers.add_parser(
         "fix",
-        help="Strip invisible stealth Unicode characters from agent & MCP files.",
+        help="Strip stealth Unicode characters and optionally pin unpinned MCP packages.",
     )
     fix_cmd.add_argument(
         "path",
@@ -159,7 +172,12 @@ def build_parser() -> argparse.ArgumentParser:
     fix_cmd.add_argument(
         "--dry-run",
         action="store_true",
-        help="Report files that would be modified without writing changes.",
+        help="Report changes without modifying files.",
+    )
+    fix_cmd.add_argument(
+        "--pin-mcp",
+        action="store_true",
+        help="Pin unpinned npx/uvx/bunx MCP packages to their latest registry versions.",
     )
     fix_cmd.add_argument(
         "--all-files",
@@ -254,6 +272,22 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         else (cfg_baseline if isinstance(cfg_baseline, Path) else None)
     )
 
+    only_files: set[Path] | None = None
+    if args.staged or args.diff:
+        repo_root = Path(args.path)
+        if repo_root.is_file():
+            repo_root = repo_root.parent
+        try:
+            changed = get_changed_files(
+                repo_root,
+                staged=bool(args.staged),
+                diff_base=args.diff,
+            )
+            only_files = set(changed)
+        except GitDiffError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+
     config = ScanConfig(
         fail_on=fail_on,
         min_severity=min_severity,
@@ -262,6 +296,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         scan_all_files=scan_all,
         custom_rules_file=rules_file,
         baseline_file=baseline_file,
+        only_files=only_files,
     )
     result = scan_path(args.path, config=config)
 
@@ -296,6 +331,7 @@ def _cmd_fix(args: argparse.Namespace) -> int:
     result = fix_path(
         args.path,
         dry_run=args.dry_run,
+        pin_mcp=args.pin_mcp,
         scan_all_files=args.all_files,
         exclude_patterns=list(args.exclude),
     )
@@ -306,13 +342,19 @@ def _cmd_fix(args: argparse.Namespace) -> int:
             return 2
 
     mode_label = "Would sanitize" if result.dry_run else "Sanitized"
+    pin_label = "Would pin" if result.dry_run else "Pinned"
     print(f"AgentGuard fix — checked {result.files_checked} file(s)")
-    if not result.fixed:
-        print("No stealth Unicode characters found.")
+    if not result.fixed and not result.pinned:
+        print("No stealth Unicode characters or unpinned MCP packages found.")
         return 0
 
     for entry in result.fixed:
         print(f"  {mode_label} {entry.file_path} (removed {entry.removed_chars} char(s))")
+    for pin in result.pinned:
+        print(
+            f"  {pin_label} {pin.file_path} [{pin.server_name}]: "
+            f"{pin.old_pkg} -> {pin.new_pkg}"
+        )
     return 0
 
 

@@ -1,4 +1,4 @@
-"""Detection rules for hardcoded API keys, tokens, and private keys (AG301-AG306)."""
+"""Detection rules for hardcoded API keys, tokens, and private keys (AG301-AG307)."""
 
 from __future__ import annotations
 
@@ -82,6 +82,21 @@ RULES: tuple[RuleMeta, ...] = (
             "Remove inline passwords from connection URIs and use environment variable references."
         ),
     ),
+    RuleMeta(
+        rule_id="AG307",
+        title="Webhook secret URL or cloud service account leaked",
+        description=(
+            "Detects hardcoded Slack/Discord incoming webhook URLs or GCP service account "
+            "private key identifiers embedded in configs or agent rules."
+        ),
+        severity=Severity.HIGH,
+        category=Category.SECRETS,
+        cwe="CWE-798",
+        owasp_llm="LLM02:2025",
+        remediation=(
+            "Revoke the exposed webhook URL or service account key and load via env vars."
+        ),
+    ),
 )
 
 _META_BY_ID = {r.rule_id: r for r in RULES}
@@ -132,6 +147,20 @@ _SECRET_SPECS: tuple[tuple[str, str, re.Pattern[str]], ...] = (
         "Hardcoded Authorization Bearer token",
         re.compile(
             r"Bearer\s+(?!\$\{?|\<|YOUR_|REPLACE_|TOKEN|EXAMPLE)[A-Za-z0-9._\-]{24,}"
+        ),
+    ),
+    (
+        "AG307",
+        "Slack incoming webhook URL",
+        re.compile(
+            r"https://hooks\.slack\.com/services/T[A-Z0-9]{6,}/B[A-Z0-9]{6,}/[A-Za-z0-9]{16,}"
+        ),
+    ),
+    (
+        "AG307",
+        "Discord webhook URL",
+        re.compile(
+            r"https://discord(?:app)?\.com/api/webhooks/[0-9]{15,}/[A-Za-z0-9_\-]{20,}"
         ),
     ),
 )
