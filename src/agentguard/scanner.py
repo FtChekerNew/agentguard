@@ -6,6 +6,7 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 
+from agentguard.baseline import filter_baselined, load_baseline
 from agentguard.custom_rules import CustomRuleError, load_custom_rules
 from agentguard.discovery import discover_files
 from agentguard.models import Finding, ScanConfig, ScanResult
@@ -108,6 +109,14 @@ def scan_path(target: str | Path, config: ScanConfig | None = None) -> ScanResul
             result.errors.append(str(exc))
             return result
 
+    baseline_fps: set[str] | None = None
+    if cfg.baseline_file is not None:
+        try:
+            baseline_fps = load_baseline(cfg.baseline_file)
+        except ValueError as exc:
+            result.errors.append(str(exc))
+            return result
+
     resolved_root = target_path.resolve() if target_path.is_dir() else target_path.resolve().parent
     files = discover_files(
         target_path,
@@ -144,5 +153,10 @@ def scan_path(target: str | Path, config: ScanConfig | None = None) -> ScanResul
             extra_scanners=extra_scanners,
         )
         result.findings.extend(findings)
+
+    if baseline_fps:
+        remaining, suppressed = filter_baselined(result.findings, baseline_fps)
+        result.findings = remaining
+        result.baselined_count = suppressed
 
     return result

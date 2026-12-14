@@ -129,6 +129,7 @@ class ScanConfig:
     scan_all_files: bool = False
     max_file_size_bytes: int = 1_048_576  # 1 MiB
     custom_rules_file: Path | None = None
+    baseline_file: Path | None = None
 
 
 @dataclass
@@ -140,6 +141,7 @@ class ScanResult:
     findings: list[Finding] = field(default_factory=list)
     skipped_files: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    baselined_count: int = 0
 
     @property
     def counts_by_severity(self) -> dict[str, int]:
@@ -162,6 +164,7 @@ class ScanResult:
             "target": self.target,
             "files_scanned": len(self.files_scanned),
             "total_findings": len(self.findings),
+            "baselined_count": self.baselined_count,
             "summary": self.counts_by_severity,
             "findings": [f.to_dict() for f in self.sorted_findings()],
             "errors": self.errors,

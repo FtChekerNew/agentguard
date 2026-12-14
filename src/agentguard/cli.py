@@ -9,9 +9,17 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from agentguard import __version__
+from agentguard.baseline import save_baseline
+from agentguard.config_loader import ConfigError, discover_project_config, load_project_config
 from agentguard.fixer import fix_path
 from agentguard.models import ScanConfig, Severity
-from agentguard.reporters import format_json, format_markdown, format_sarif, format_terminal
+from agentguard.reporters import (
+    format_html,
+    format_json,
+    format_markdown,
+    format_sarif,
+    format_terminal,
+)
 from agentguard.rules import ALL_RULES
 from agentguard.scanner import scan_path
 
@@ -61,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan_cmd.add_argument(
         "-f",
         "--format",
-        choices=("terminal", "json", "sarif", "markdown"),
+        choices=("terminal", "json", "sarif", "markdown", "html"),
         default="terminal",
         help="Output format (default: terminal).",
     )
@@ -75,13 +83,13 @@ def build_parser() -> argparse.ArgumentParser:
     scan_cmd.add_argument(
         "--fail-on",
         type=_parse_severity,
-        default=Severity.HIGH,
+        default=None,
         help="Exit with code 1 when findings at or above this severity exist (default: high).",
     )
     scan_cmd.add_argument(
         "--min-severity",
         type=_parse_severity,
-        default=Severity.LOW,
+        default=None,
         help="Only report findings at or above this severity (default: low).",
     )
     scan_cmd.add_argument(
@@ -114,6 +122,27 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="PATH",
         help="Path to a custom JSON rule pack file.",
+    )
+    scan_cmd.add_argument(
+        "--config",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Path to .agentguard.json project config file.",
+    )
+    scan_cmd.add_argument(
+        "--baseline",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Suppress findings recorded in a baseline JSON file.",
+    )
+    scan_cmd.add_argument(
+        "--write-baseline",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="Write current scan findings to a baseline JSON file.",
     )
 
     # `agentguard fix`
@@ -179,13 +208,60 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _cmd_scan(args: argparse.Namespace) -> int:
+    file_cfg: dict[str, object] = {}
+    cfg_path = args.config or discover_project_config(Path(args.path))
+    if cfg_path is not None:
+        try:
+            file_cfg = load_project_config(cfg_path)
+        except ConfigError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+
+    fail_on_cfg = file_cfg.get("fail_on")
+    fail_on = (
+        args.fail_on
+        if args.fail_on is not None
+        else (fail_on_cfg if isinstance(fail_on_cfg, Severity) else Severity.HIGH)
+    )
+    min_sev_cfg = file_cfg.get("min_severity")
+    min_severity = (
+        args.min_severity
+        if args.min_severity is not None
+        else (min_sev_cfg if isinstance(min_sev_cfg, Severity) else Severity.LOW)
+    )
+
+    cfg_ignore = file_cfg.get("ignore_rules")
+    ignore_rules: set[str] = set(cfg_ignore) if isinstance(cfg_ignore, set) else set()
+    ignore_rules.update(r.strip().upper() for r in args.ignore_rule if r.strip())
+
+    cfg_exclude = file_cfg.get("exclude_patterns")
+    exclude_patterns: list[str] = list(cfg_exclude) if isinstance(cfg_exclude, list) else []
+    exclude_patterns.extend(args.exclude)
+
+    scan_all = bool(args.all_files or file_cfg.get("scan_all_files", False))
+
+    cfg_rules_file = file_cfg.get("custom_rules_file")
+    rules_file = (
+        args.rules_file
+        if args.rules_file is not None
+        else (cfg_rules_file if isinstance(cfg_rules_file, Path) else None)
+    )
+
+    cfg_baseline = file_cfg.get("baseline_file")
+    baseline_file = (
+        args.baseline
+        if args.baseline is not None
+        else (cfg_baseline if isinstance(cfg_baseline, Path) else None)
+    )
+
     config = ScanConfig(
-        fail_on=args.fail_on,
-        min_severity=args.min_severity,
-        ignore_rules={r.strip().upper() for r in args.ignore_rule if r.strip()},
-        exclude_patterns=list(args.exclude),
-        scan_all_files=args.all_files,
-        custom_rules_file=args.rules_file,
+        fail_on=fail_on,
+        min_severity=min_severity,
+        ignore_rules=ignore_rules,
+        exclude_patterns=exclude_patterns,
+        scan_all_files=scan_all,
+        custom_rules_file=rules_file,
+        baseline_file=baseline_file,
     )
     result = scan_path(args.path, config=config)
 
@@ -195,6 +271,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         rendered = format_sarif(result)
     elif args.format == "markdown":
         rendered = format_markdown(result)
+    elif args.format == "html":
+        rendered = format_html(result)
     else:
         rendered = format_terminal(result, no_color=args.no_color)
 
@@ -206,6 +284,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     if result.errors and not result.files_scanned:
         return 2
+
+    if args.write_baseline is not None:
+        save_baseline(result, args.write_baseline)
+        return 0
+
     return 1 if result.should_fail(config.fail_on) else 0
 
 

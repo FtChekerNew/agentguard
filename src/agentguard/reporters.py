@@ -1,7 +1,8 @@
-"""Output formatters for terminal, JSON, Markdown, and SARIF 2.1.0."""
+"""Output formatters for terminal, JSON, Markdown, HTML, and SARIF 2.1.0."""
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import sys
@@ -194,3 +195,89 @@ def format_sarif(result: ScanResult) -> str:
         ],
     }
     return json.dumps(sarif_doc, indent=2, ensure_ascii=False)
+
+
+_HTML_SEV_COLORS: dict[Severity, str] = {
+    Severity.CRITICAL: "#ef4444",
+    Severity.HIGH: "#f97316",
+    Severity.MEDIUM: "#eab308",
+    Severity.LOW: "#38bdf8",
+}
+
+
+def format_html(result: ScanResult) -> str:
+    """Format scan results as a self-contained dark-mode HTML audit report."""
+    counts = result.counts_by_severity
+    sorted_findings = result.sorted_findings()
+    safe_target = html.escape(result.target)
+    safe_version = html.escape(__version__)
+
+    rows_html: list[str] = []
+    for finding in sorted_findings:
+        sev_color = _HTML_SEV_COLORS[finding.severity]
+        sev_label = html.escape(finding.severity.value.upper())
+        rule_id = html.escape(finding.rule_id)
+        title = html.escape(finding.title)
+        loc = html.escape(f"{finding.file_path}:{finding.line}:{finding.column}")
+        msg = html.escape(finding.message)
+        snippet_html = (
+            f"<code>{html.escape(finding.snippet)}</code>"
+            if finding.snippet
+            else ""
+        )
+        fix_html = html.escape(finding.remediation)
+        rows_html.append(
+            "<tr>"
+            f"<td><span class='badge' style='background:{sev_color}'>{sev_label}</span></td>"
+            f"<td><strong>{rule_id}</strong><br><small>{title}</small></td>"
+            f"<td><code>{loc}</code></td>"
+            f"<td>{msg}<br>{snippet_html}</td>"
+            f"<td>{fix_html}</td>"
+            "</tr>"
+        )
+
+    body_section = (
+        "<table><thead><tr>"
+        "<th>Severity</th><th>Rule</th><th>Location</th>"
+        "<th>Detail</th><th>Remediation</th>"
+        "</tr></thead><tbody>"
+        + "\n".join(rows_html)
+        + "</tbody></table>"
+        if rows_html
+        else "<p class='clean'>No security issues detected.</p>"
+    )
+
+    return (
+        "<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>"
+        f"<title>AgentGuard Security Report ({safe_version})</title>"
+        "<style>"
+        "body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;"
+        "margin:2rem auto;max-width:1100px;padding:0 1rem;}"
+        "h1{margin-bottom:0.25rem;color:#f8fafc;}"
+        ".meta{color:#94a3b8;margin-bottom:1.5rem;}"
+        ".cards{display:flex;gap:1rem;flex-wrap:wrap;margin-bottom:1.5rem;}"
+        ".card{background:#1e293b;padding:0.9rem 1.2rem;border-radius:8px;min-width:120px;}"
+        "table{width:100%;border-collapse:collapse;background:#1e293b;border-radius:8px;"
+        "overflow:hidden;}"
+        "th,td{padding:0.75rem;text-align:left;border-bottom:1px solid #334155;"
+        "vertical-align:top;}"
+        "th{background:#0b1220;color:#cbd5e1;font-size:0.85rem;text-transform:uppercase;}"
+        "code{background:#0b1220;padding:0.15rem 0.35rem;border-radius:4px;"
+        "font-size:0.85rem;color:#bae6fd;word-break:break-all;}"
+        ".badge{color:#0f172a;font-weight:700;padding:0.2rem 0.5rem;border-radius:4px;"
+        "font-size:0.75rem;}"
+        ".clean{background:#14532d;color:#bbf7d0;padding:1rem;border-radius:8px;}"
+        "</style></head><body>"
+        f"<h1>AgentGuard Security Report <small>v{safe_version}</small></h1>"
+        f"<p class='meta'>Target: <code>{safe_target}</code> | "
+        f"Files scanned: {len(result.files_scanned)} | "
+        f"Baselined: {result.baselined_count}</p>"
+        "<div class='cards'>"
+        f"<div class='card'><strong>Critical</strong><div>{counts['critical']}</div></div>"
+        f"<div class='card'><strong>High</strong><div>{counts['high']}</div></div>"
+        f"<div class='card'><strong>Medium</strong><div>{counts['medium']}</div></div>"
+        f"<div class='card'><strong>Low</strong><div>{counts['low']}</div></div>"
+        "</div>"
+        f"{body_section}"
+        "</body></html>"
+    )
