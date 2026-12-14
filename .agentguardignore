@@ -1,0 +1,4 @@
+# AgentGuard ignore patterns
+# Intentionally vulnerable fixtures used in docs & tests:
+examples/vulnerable_*
+tests/**

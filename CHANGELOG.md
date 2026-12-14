@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0] - 2026-12-14
+
+### Added
+- **6 new security rules (26 total):**
+  - `AG004`: Mixed-script Latin + Cyrillic/Greek homoglyph spoofing detection.
+  - `AG107`: URL-encoded (`%XX`) and hex-escaped (`\xXX`) malicious payload decoding.
+  - `AG207`: Dangerous runtime loader env injection (`LD_PRELOAD`, `NODE_OPTIONS`, `PYTHONSTARTUP`, etc.).
+  - `AG208`: Wildcard tool auto-approval (`autoApprove`, `alwaysAllow`, `trustedTools`).
+  - `AG209`: Suspicious webhook/tunnel exfiltration domains (`webhook.site`, `ngrok`, `trycloudflare.com`, `interact.sh`).
+  - `AG306`: Database and broker connection URIs with embedded literal passwords.
+- **Baseline mode (`--write-baseline`, `--baseline`)** with line-independent SHA-256 fingerprints.
+- **Project configuration (`.agentguard.json` / `--config`)** with CLI override precedence.
+- **Self-contained dark-mode HTML audit reporter (`--format html`)** with strict XSS escaping.
+- **Parser & filesystem hardening:** symlink-escape protection in `discover_files`, JSON recursion depth cap (`32`), and line-length scan cap (`16 KiB`).
+- **Security workflows & docs:** Python CodeQL analysis (`codeql.yml`), AgentGuard SARIF self-scan (`agentguard-self-scan.yml`), Dependabot (`dependabot.yml`), `docs/THREAT_MODEL.md`, `docs/RULES.md`, and `docs/CI_INTEGRATION.md`.
+
 ## [0.1.0] - 2026-12-14
 
 ### Added

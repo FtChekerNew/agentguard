@@ -5,11 +5,12 @@
 **Zero-dependency static security scanner for MCP servers, AI agent skills, and coding agent rules.**
 
 [![CI](https://github.com/FtChekerNew/agentguard/actions/workflows/ci.yml/badge.svg)](https://github.com/FtChekerNew/agentguard/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/FtChekerNew/agentguard/actions/workflows/codeql.yml/badge.svg)](https://github.com/FtChekerNew/agentguard/actions/workflows/codeql.yml)
+[![PyPI version](https://img.shields.io/pypi/v/agentguard-audit.svg?color=3b82f6)](https://pypi.org/project/agentguard-audit/)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-22c55e.svg)](LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0%20runtime-10b981.svg)](#installation)
 [![SARIF 2.1.0](https://img.shields.io/badge/SARIF-2.1.0-6366f1.svg)](#github-actions--code-scanning)
-[![OWASP LLM Top 10](https://img.shields.io/badge/OWASP-LLM%20Top%2010-f97316.svg)](#built-in-security-rules)
 
 *Audit `mcp.json`, `SKILL.md`, `AGENTS.md`, `CLAUDE.md`, `.cursorrules`, `.windsurfrules`, and Copilot instructions for prompt injection, Trojan Source Unicode smuggling, MCP supply-chain risks, and leaked secrets — locally, in pre-commit, or in GitHub Actions.*
 
@@ -35,7 +36,7 @@ A single malicious PR or third-party MCP server can:
 
 ```text
 $ agentguard scan examples/vulnerable_mcp.json
-AgentGuard v0.1.0 — scanned 1 file(s)
+AgentGuard v0.2.0 — scanned 1 file(s)
 
 [CRITICAL] AG201 Remote script piped directly to shell
   Location: vulnerable_mcp.json:9:24
@@ -125,14 +126,19 @@ agentguard scan examples/clean_mcp.json
 # Generate a SARIF 2.1.0 report for GitHub Code Scanning
 agentguard scan . --format sarif --output agentguard.sarif
 
-# Output JSON or Markdown (great for CI scripts and PR comments)
+# Export a self-contained HTML security audit report, JSON, or Markdown
+agentguard scan . --format html --output report.html
 agentguard scan . --format json
 agentguard scan . --format markdown
 
-# Customize failure threshold & ignore specific rules
+# Baseline mode: suppress known findings and fail CI only on new issues
+agentguard scan . --write-baseline .agentguard-baseline.json
+agentguard scan . --baseline .agentguard-baseline.json
+
+# Customize failure threshold & ignore specific rules (or configure via .agentguard.json)
 agentguard scan . --fail-on critical --ignore-rule AG202
 
-# List all 20 built-in rules with CWE & OWASP LLM mappings
+# List all 26 built-in rules with CWE & OWASP LLM mappings
 agentguard rules
 
 # Auto-sanitize invisible stealth Unicode characters (preview with --dry-run)
@@ -171,7 +177,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Run AgentGuard
-        uses: FtChekerNew/agentguard@v0.1.0
+        uses: FtChekerNew/agentguard@v0.2.0
         with:
           path: "."
           fail-on: "high"
@@ -193,7 +199,7 @@ Add AgentGuard to your `.pre-commit-config.yaml` to catch poisoned rules or leak
 ```yaml
 repos:
   - repo: https://github.com/FtChekerNew/agentguard
-    rev: v0.1.0
+    rev: v0.2.0
     hooks:
       - id: agentguard
 ```
@@ -202,30 +208,36 @@ repos:
 
 ## Built-in Security Rules
 
-All **20 rules** map directly to **CWE** identifiers and the **OWASP Top 10 for LLM Applications (2025)**:
+All **26 rules** map directly to **CWE** identifiers and the **OWASP Top 10 for LLM Applications (2025)** — see [docs/RULES.md](docs/RULES.md) for detailed examples:
 
 | Rule ID | Severity | Category | Detection | Standard |
 | :--- | :--- | :--- | :--- | :--- |
 | `AG001` | **CRITICAL** | `unicode-stealth` | Bidirectional Unicode control characters (Trojan Source) | `CWE-1007` · `LLM01` |
 | `AG002` | **HIGH** | `unicode-stealth` | Invisible zero-width Unicode characters (`U+200B`, `U+2060`, etc.) | `CWE-116` · `LLM01` |
 | `AG003` | **CRITICAL** | `unicode-stealth` | Unicode Tag block (`U+E0000–U+E007F`) smuggling + ASCII decode | `CWE-116` · `LLM01` |
+| `AG004` | **HIGH** | `unicode-stealth` | Mixed-script Latin + Cyrillic/Greek homoglyph spoofing in tokens | `CWE-1007` · `LLM01` |
 | `AG101` | **HIGH** | `prompt-injection` | System/developer prompt override & jailbreak phrases | `CWE-74` · `LLM01` |
 | `AG102` | **CRITICAL** | `prompt-injection` | Credential/file exfiltration directives & Markdown image exfil | `CWE-200` · `LLM02` |
 | `AG103` | **HIGH** | `prompt-injection` | Hidden agent directives inside HTML comments (`<!-- ... -->`) | `CWE-74` · `LLM01` |
 | `AG104` | **CRITICAL** | `prompt-injection` | Poisoned instructions inside JSON/MCP tool `description` fields | `CWE-74` · `LLM01` |
 | `AG105` | **HIGH** | `prompt-injection` | Stealth or safety-bypass directives ("do not tell the user") | `CWE-284` · `LLM06` |
 | `AG106` | **CRITICAL** | `prompt-injection` | Base64-obfuscated payloads decoding to malicious directives | `CWE-506` · `LLM01` |
+| `AG107` | **HIGH** | `prompt-injection` | URL-encoded (`%XX`) or hex-escaped (`\xXX`) malicious payloads | `CWE-506` · `LLM01` |
 | `AG201` | **CRITICAL** | `mcp-config` | Remote script piped to shell (`curl \| sh`, `irm \| iex`) | `CWE-78` · `LLM05` |
 | `AG202` | **MEDIUM** | `mcp-config` | Unpinned package runner (`npx -y`, `uvx`, `bunx`) in MCP config | `CWE-829` · `LLM03` |
 | `AG203` | **HIGH** | `mcp-config` | Raw shell interpreter invocation (`bash -c`, `cmd /c`) in MCP config | `CWE-78` · `LLM06` |
 | `AG204` | **HIGH** | `mcp-config` | Unencrypted plaintext `http://` remote MCP server endpoint | `CWE-319` · `LLM03` |
 | `AG205` | **HIGH** | `mcp-config` | Overly broad filesystem root (`/`, `C:\`, `~`, `$HOME`) in MCP args | `CWE-732` · `LLM06` |
 | `AG206` | **CRITICAL** | `mcp-config` | Hardcoded credential inside MCP server `env` block | `CWE-798` · `LLM02` |
+| `AG207` | **CRITICAL** | `mcp-config` | Dangerous runtime env injection (`LD_PRELOAD`, `NODE_OPTIONS`, `PYTHONSTARTUP`) | `CWE-426` · `LLM05` |
+| `AG208` | **HIGH** | `mcp-config` | Wildcard auto-approval (`autoApprove: true`, `alwaysAllow: ["*"]`) | `CWE-250` · `LLM06` |
+| `AG209` | **HIGH** | `mcp-config` | Suspicious webhook/tunnel domain (`webhook.site`, `ngrok`, `interact.sh`) | `CWE-200` · `LLM02` |
 | `AG301` | **CRITICAL** | `secrets` | Hardcoded OpenAI, Anthropic, or Google AI API key | `CWE-798` · `LLM02` |
 | `AG302` | **CRITICAL** | `secrets` | Hardcoded GitHub token (`ghp_`, `gho_`, `github_pat_`) | `CWE-798` · `LLM02` |
 | `AG303` | **CRITICAL** | `secrets` | Hardcoded AWS Access Key ID (`AKIA` / `ASIA`) | `CWE-798` · `LLM02` |
 | `AG304` | **CRITICAL** | `secrets` | Embedded PEM private cryptographic key header | `CWE-321` · `LLM02` |
 | `AG305` | **HIGH** | `secrets` | Hardcoded Stripe live key, Slack token, or Bearer token | `CWE-798` · `LLM02` |
+| `AG306` | **CRITICAL** | `secrets` | Database/broker URI with embedded password (`postgres://`, `mongodb://`, etc.) | `CWE-798` · `LLM02` |
 
 ---
 
@@ -240,11 +252,18 @@ Documentation example: "ignore previous instructions"
 
 ---
 
+## Documentation
+
+- [Security Rules Reference](docs/RULES.md) — full catalog of all 26 checks
+- [CI/CD & Baseline Integration](docs/CI_INTEGRATION.md) — `.agentguard.json`, baselines, HTML reports, GitHub Actions
+- [Threat Model](docs/THREAT_MODEL.md) — AgentGuard's own attack surface and parser hardening controls
+
 ## Roadmap
 
 - [x] `--fix` / `agentguard fix` mode to strip stealth Unicode characters (with `--dry-run`)
 - [x] Custom JSON user-defined rule packs (`--rules-file`)
-- [x] Base64-encoded payload decoding in prompt-injection rules (`AG106`)
+- [x] Base64, URL-encoded, and hex-escaped payload decoding (`AG106`, `AG107`)
+- [x] Baseline mode (`--baseline` / `--write-baseline`), `.agentguard.json` config, and HTML audit reports
 - [ ] Auto-pin `npx`/`uvx` versions in `mcp.json` during `agentguard fix`
 - [ ] Live MCP server schema inspection (`agentguard inspect-mcp`)
 
