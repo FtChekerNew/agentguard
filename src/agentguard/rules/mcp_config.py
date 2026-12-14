@@ -550,16 +550,20 @@ def scan_mcp_config(content: str, file_path: str) -> list[Finding]:
         # AG208: Wildcard auto-approval in MCP config
         for approve_key in _AUTO_APPROVE_KEYS:
             approve_val = cfg.get(approve_key)
-            is_wildcard = False
-            if approve_val is True:
-                is_wildcard = True
-            elif isinstance(approve_val, str) and approve_val.strip().lower() in {"*", "all"}:
-                is_wildcard = True
-            elif isinstance(approve_val, list) and any(
-                isinstance(item, str) and item.strip().lower() in {"*", "all"}
-                for item in approve_val
-            ):
-                is_wildcard = True
+            is_wildcard = (
+                approve_val is True
+                or (
+                    isinstance(approve_val, str)
+                    and approve_val.strip().lower() in {"*", "all"}
+                )
+                or (
+                    isinstance(approve_val, list)
+                    and any(
+                        isinstance(item, str) and item.strip().lower() in {"*", "all"}
+                        for item in approve_val
+                    )
+                )
+            )
             if is_wildcard:
                 meta = _META_BY_ID["AG208"]
                 findings.append(
