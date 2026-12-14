@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.1] - 2026-12-14
+
+### Changed
+- Renamed the GitHub Action in `action.yml` to `AgentGuard MCP & AI Audit` for unique GitHub Marketplace publishing.
+
 ## [0.2.0] - 2026-12-14
 
 ### Added

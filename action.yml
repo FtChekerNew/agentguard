@@ -1,4 +1,4 @@
-name: "AgentGuard Security Scan"
+name: "AgentGuard MCP & AI Audit"
 description: "Scan MCP configs, AI agent skills, and rule files for prompt injection, Unicode stealth, and secret leaks."
 author: "AgentGuard Contributors"
 
